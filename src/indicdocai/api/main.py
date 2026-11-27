@@ -162,6 +162,28 @@ async def upload_document(
     )
 
 
+@app.post("/api/v1/documents/batch", response_model=list[DocumentDetailResponse])
+async def upload_documents_batch(
+    files: list[UploadFile] = File(...),  # noqa: B008
+    engine_key: str = Form("mock"),
+    async_mode: bool = Form(False),
+    session: Session = Depends(get_db_session),  # noqa: B008
+) -> list[DocumentDetailResponse]:
+    """Upload multiple PDFs or images in a single batch request."""
+    if not files:
+        raise HTTPException(status_code=400, detail="No files provided.")
+    results: list[DocumentDetailResponse] = []
+    for upload in files:
+        res = await upload_document(
+            file=upload,
+            engine_key=engine_key,
+            async_mode=async_mode,
+            session=session,
+        )
+        results.append(res)
+    return results
+
+
 @app.get("/api/v1/documents", response_model=list[DocumentSummary])
 def list_documents(
     limit: int = 50,

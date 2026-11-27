@@ -98,3 +98,19 @@ def test_skewed_and_low_contrast_preprocessing_triggers() -> None:
     assert processed.shape == faded.shape
     assert "deskew" in updated.preprocessing_applied
     assert "clahe_contrast" in updated.preprocessing_applied
+
+
+def test_perspective_correction_warps_trapezoid_photo() -> None:
+    canvas = np.full((1000, 800, 3), 30, dtype=np.uint8)
+    quad = np.array([[140, 120], [660, 160], [720, 880], [80, 850]], dtype=np.int32)
+    cv2.fillPoly(canvas, [quad], (245, 245, 245))
+    cv2.putText(canvas, "GST INVOICE", (220, 300), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (20, 20, 20), 2)
+
+    metrics = assess_quality(canvas, page_index=0, config=VisionConfig(blur_laplacian_min=5.0))
+    processed, updated = preprocess_page(
+        canvas,
+        metrics=metrics,
+        config=VisionConfig(blur_laplacian_min=5.0),
+    )
+    assert "perspective_correct" in updated.preprocessing_applied
+    assert processed.shape[0] > 0 and processed.shape[1] > 0

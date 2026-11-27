@@ -165,12 +165,93 @@ def _apply_clahe_lab(image_bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
 
 
+def _order_quad_points(pts: np.ndarray) -> np.ndarray:
+    """Order 4 corner points as (top-left, top-right, bottom-right, bottom-left)."""
+    rect = np.zeros((4, 2), dtype=np.float32)
+    sums = pts.sum(axis=1)
+    diffs = np.diff(pts, axis=1)
+    rect[0] = pts[int(np.argmin(sums))]
+    rect[2] = pts[int(np.argmax(sums))]
+    rect[1] = pts[int(np.argmin(diffs))]
+    rect[3] = pts[int(np.argmax(diffs))]
+    return rect
+
+
+def _detect_perspective_quad(
+    image_bgr: np.ndarray,
+    min_area_ratio: float = 0.25,
+) -> np.ndarray | None:
+    """Find a 4-corner document quadrilateral that warrants perspective warp."""
+    h, w = image_bgr.shape[:2]
+    gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 50, 150)
+    edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)), iterations=1)
+
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+
+    img_area = float(h * w)
+    contours = sorted(contours, key=cv2.contourArea, reverse=True)
+    for cnt in contours[:5]:
+        area = cv2.contourArea(cnt)
+        if area < min_area_ratio * img_area or area > 0.96 * img_area:
+            continue
+        peri = cv2.arcLength(cnt, True)
+        approx = cv2.approxPolyDP(cnt, 0.02 * peri, True)
+        if len(approx) == 4:
+            quad = _order_quad_points(approx.reshape(4, 2).astype(np.float32))
+            # Check that corners are meaningfully skewed/trapezoidal (not already axis-aligned)
+            top_w = float(np.linalg.norm(quad[1] - quad[0]))
+            bot_w = float(np.linalg.norm(quad[2] - quad[3]))
+            left_h = float(np.linalg.norm(quad[3] - quad[0]))
+            right_h = float(np.linalg.norm(quad[2] - quad[1]))
+            if min(top_w, bot_w, left_h, right_h) < 50.0:
+                continue
+            width_skew = abs(top_w - bot_w) / max(top_w, bot_w)
+            height_skew = abs(left_h - right_h) / max(left_h, right_h)
+            if max(width_skew, height_skew) >= 0.04:
+                return quad
+    return None
+
+
+def correct_perspective(image_bgr: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Apply 4-point perspective transform if a trapezoidal document boundary is found."""
+    quad = _detect_perspective_quad(image_bgr)
+    if quad is None:
+        return image_bgr, False
+
+    tl, tr, br, bl = quad
+    width_a = float(np.linalg.norm(br - bl))
+    width_b = float(np.linalg.norm(tr - tl))
+    max_w = max(1, int(round(max(width_a, width_b))))
+
+    height_a = float(np.linalg.norm(tr - br))
+    height_b = float(np.linalg.norm(tl - bl))
+    max_h = max(1, int(round(max(height_a, height_b))))
+
+    dst = np.array(
+        [[0, 0], [max_w - 1, 0], [max_w - 1, max_h - 1], [0, max_h - 1]],
+        dtype=np.float32,
+    )
+    matrix = cv2.getPerspectiveTransform(quad, dst)
+    warped = cv2.warpPerspective(
+        image_bgr,
+        matrix,
+        (max_w, max_h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    return warped, True
+
+
 def preprocess_page(
     image_bgr: np.ndarray,
     metrics: QualityMetrics | None = None,
     config: VisionConfig | None = None,
 ) -> tuple[np.ndarray, QualityMetrics]:
-    """Apply conditional deskewing, denoising, and contrast enhancement."""
+    """Apply conditional perspective correction, deskewing, denoising, and contrast boost."""
     cfg = config or VisionConfig()
     base_metrics = metrics or assess_quality(image_bgr, config=cfg)
     if not cfg.enable_preprocessing:
@@ -178,6 +259,11 @@ def preprocess_page(
 
     result = image_bgr.copy()
     applied: list[str] = []
+
+    result, warped = correct_perspective(result)
+    if warped:
+        applied.append("perspective_correct")
+        base_metrics = assess_quality(result, page_index=base_metrics.page_index, config=cfg)
 
     if 0.5 <= abs(base_metrics.skew_angle_deg) <= cfg.max_skew_deg:
         result = _rotate_image(result, base_metrics.skew_angle_deg)

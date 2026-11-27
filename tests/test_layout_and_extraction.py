@@ -20,6 +20,7 @@ from indicdocai.extraction.normalizers import (
     parse_indian_date,
 )
 from indicdocai.layout.detector import HeuristicLayoutDetector, map_layout_label
+from indicdocai.layout.markdown_table_parser import parse_tables_from_text
 from indicdocai.layout.reading_order import sort_reading_order
 from indicdocai.layout.table_reconstructor import reconstruct_tables
 from indicdocai.schemas.document import (
@@ -159,3 +160,30 @@ def test_ruled_table_detection_reconstruction_and_extraction() -> None:
     )
     assert metrics["field_exact_match"] == 1.0
     assert metrics["field_token_f1"] == 1.0
+
+
+def test_vlm_markdown_and_html_table_parsing_populates_line_items() -> None:
+    vlm_md = (
+        "TAX INVOICE\n"
+        "Invoice No: VLM-2026-09\n\n"
+        "| Sr. | Description | Qty | Rate | Amount |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| 1 | Barcode Labels | 5 | 200.00 | 1,000.00 |\n"
+    )
+    tables = parse_tables_from_text(vlm_md, page_index=0)
+    assert len(tables) == 1
+    assert tables[0].num_rows == 2
+    assert tables[0].num_cols == 5
+
+    ocr_page = OCRPageResult(
+        page_index=0,
+        engine_name="paddleocr_vl",
+        model_version="PaddleOCR-VL-0.9B",
+        full_text=vlm_md,
+        words=[],
+        mean_confidence=0.95,
+    )
+    extracted = extract_structured_document([ocr_page], [], tables)
+    assert len(extracted.line_items) == 1
+    assert extracted.line_items[0].description == "Barcode Labels"
+    assert extracted.line_items[0].line_total == Decimal("1000.00")

@@ -12,9 +12,12 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DocumentDetailResponse | null>(null);
   const [engineKey, setEngineKey] = useState<string>("mock");
+  const [asyncMode, setAsyncMode] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
+  const [pageIdx, setPageIdx] = useState<number>(0);
   const [showLayout, setShowLayout] = useState<boolean>(true);
   const [showWords, setShowWords] = useState<boolean>(true);
+  const [inspectorTab, setInspectorTab] = useState<"fields" | "ocr">("fields");
   const [draft, setDraft] = useState<ExtractedDocument | null>(null);
   const [reviewNotes, setReviewNotes] = useState<string>("");
 
@@ -29,38 +32,67 @@ export function App() {
     }
   }
 
+  async function loadDetail(docId: string) {
+    const res = await fetch(`/api/v1/documents/${docId}`);
+    if (res.ok) {
+      const payload: DocumentDetailResponse = await res.json();
+      setDetail(payload);
+      setDraft(payload.result?.extracted ?? null);
+      setReviewNotes(payload.review_notes ?? "");
+    }
+  }
+
   useEffect(() => {
     void refreshList();
   }, []);
 
   useEffect(() => {
     if (!selectedId) return;
-    void (async () => {
-      const res = await fetch(`/api/v1/documents/${selectedId}`);
-      if (res.ok) {
-        const payload: DocumentDetailResponse = await res.json();
-        setDetail(payload);
-        setDraft(payload.result?.extracted ?? null);
-        setReviewNotes(payload.review_notes ?? "");
-      }
-    })();
+    setPageIdx(0);
+    void loadDetail(selectedId);
   }, [selectedId]);
 
-  async function handleUpload(file: File | undefined) {
-    if (!file) return;
+  useEffect(() => {
+    if (!selectedId || !detail) return;
+    if (detail.status !== "queued" && detail.status !== "processing") return;
+    const timer = window.setInterval(() => {
+      void loadDetail(selectedId);
+      void refreshList();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selectedId, detail?.status]);
+
+  async function handleUpload(files: FileList | null) {
+    if (!files || files.length === 0) return;
     setUploading(true);
     try {
       const form = new FormData();
-      form.append("file", file);
-      form.append("engine_key", engineKey);
-      form.append("async_mode", "false");
-      const res = await fetch("/api/v1/documents", { method: "POST", body: form });
-      if (res.ok) {
-        const created: DocumentDetailResponse = await res.json();
-        setSelectedId(created.document_id);
-        setDetail(created);
-        setDraft(created.result?.extracted ?? null);
-        await refreshList();
+      if (files.length === 1) {
+        form.append("file", files[0]);
+        form.append("engine_key", engineKey);
+        form.append("async_mode", String(asyncMode));
+        const res = await fetch("/api/v1/documents", { method: "POST", body: form });
+        if (res.ok) {
+          const created: DocumentDetailResponse = await res.json();
+          setSelectedId(created.document_id);
+          setDetail(created);
+          setDraft(created.result?.extracted ?? null);
+          await refreshList();
+        }
+      } else {
+        Array.from(files).forEach((f) => form.append("files", f));
+        form.append("engine_key", engineKey);
+        form.append("async_mode", String(asyncMode));
+        const res = await fetch("/api/v1/documents/batch", { method: "POST", body: form });
+        if (res.ok) {
+          const createdList: DocumentDetailResponse[] = await res.json();
+          if (createdList.length > 0) {
+            setSelectedId(createdList[0].document_id);
+            setDetail(createdList[0]);
+            setDraft(createdList[0].result?.extracted ?? null);
+          }
+          await refreshList();
+        }
       }
     } finally {
       setUploading(false);
@@ -87,8 +119,10 @@ export function App() {
   }
 
   const result = detail?.result;
-  const pageMetrics = result?.quality_metrics?.[0];
-  const pageOcr = result?.ocr_pages?.[0];
+  const numPages = result?.num_pages ?? 1;
+  const safePageIdx = Math.min(pageIdx, Math.max(0, numPages - 1));
+  const pageMetrics = result?.quality_metrics?.[safePageIdx];
+  const pageOcr = result?.ocr_pages?.[safePageIdx];
 
   return (
     <div className="app-shell">
@@ -105,13 +139,22 @@ export function App() {
               ))}
             </select>
           </label>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: "0.8rem", marginBottom: 8 }}>
+            <input
+              type="checkbox"
+              checked={asyncMode}
+              onChange={(e) => setAsyncMode(e.target.checked)}
+            />
+            Async Celery Queue
+          </label>
           <label className="field">
-            Upload Document (PDF / Image)
+            Upload Document(s) (PDF / Image)
             <input
               type="file"
+              multiple
               accept=".pdf,.png,.jpg,.jpeg,.webp,.tiff"
               disabled={uploading}
-              onChange={(e) => void handleUpload(e.target.files?.[0])}
+              onChange={(e) => void handleUpload(e.target.files)}
             />
           </label>
         </div>
@@ -139,6 +182,27 @@ export function App() {
       <main className="viewer">
         <div className="viewer-toolbar">
           <strong>Page Inspector</strong>
+          {numPages > 1 && (
+            <span>
+              <button
+                type="button"
+                disabled={safePageIdx <= 0}
+                onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
+              >
+                Prev
+              </button>{" "}
+              <span style={{ fontSize: "0.8rem" }}>
+                {safePageIdx + 1} / {numPages}
+              </span>{" "}
+              <button
+                type="button"
+                disabled={safePageIdx >= numPages - 1}
+                onClick={() => setPageIdx((p) => Math.min(numPages - 1, p + 1))}
+              >
+                Next
+              </button>
+            </span>
+          )}
           <label>
             <input
               type="checkbox"
@@ -166,8 +230,8 @@ export function App() {
         {selectedId && pageMetrics ? (
           <div className="canvas-wrap">
             <img
-              src={`/api/v1/documents/${selectedId}/page/0`}
-              alt="Document preview"
+              src={`/api/v1/documents/${selectedId}/page/${safePageIdx}`}
+              alt={`Document page ${safePageIdx + 1}`}
             />
             <svg
               className="canvas-overlay"
@@ -175,18 +239,20 @@ export function App() {
               preserveAspectRatio="none"
             >
               {showLayout &&
-                result?.layout_regions.map((reg) => (
-                  <rect
-                    key={reg.region_id}
-                    x={reg.bbox.x1}
-                    y={reg.bbox.y1}
-                    width={reg.bbox.x2 - reg.bbox.x1}
-                    height={reg.bbox.y2 - reg.bbox.y1}
-                    fill="none"
-                    stroke={reg.label === "table" ? "#10b981" : "#3b82f6"}
-                    strokeWidth={3}
-                  />
-                ))}
+                result?.layout_regions
+                  .filter((reg) => reg.region_id.startsWith(`p${safePageIdx}_`))
+                  .map((reg) => (
+                    <rect
+                      key={reg.region_id}
+                      x={reg.bbox.x1}
+                      y={reg.bbox.y1}
+                      width={reg.bbox.x2 - reg.bbox.x1}
+                      height={reg.bbox.y2 - reg.bbox.y1}
+                      fill="none"
+                      stroke={reg.label === "table" ? "#10b981" : "#3b82f6"}
+                      strokeWidth={3}
+                    />
+                  ))}
               {showWords &&
                 pageOcr?.words.map((word, idx) => (
                   <rect
@@ -204,123 +270,152 @@ export function App() {
             </svg>
           </div>
         ) : (
-          <div className="card">Upload or select a document to inspect bounding boxes.</div>
+          <div className="card">
+            {detail?.status === "queued" || detail?.status === "processing"
+              ? `Processing document (${detail.status})...`
+              : "Upload or select a document to inspect bounding boxes."}
+          </div>
         )}
       </main>
 
       <aside className="inspector">
-        <h2>Validation & Review Flags</h2>
-        {result && (
+        <div className="tab-row">
+          <button
+            type="button"
+            className={`tab-btn ${inspectorTab === "fields" ? "active" : ""}`}
+            onClick={() => setInspectorTab("fields")}
+          >
+            Fields & Validation
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${inspectorTab === "ocr" ? "active" : ""}`}
+            onClick={() => setInspectorTab("ocr")}
+          >
+            Raw OCR Text
+          </button>
+        </div>
+
+        {inspectorTab === "ocr" ? (
           <div className="card">
-            <div>
-              Confidence: <strong>{(result.overall_confidence * 100).toFixed(1)}%</strong> ·{" "}
-              <span className={`badge ${result.needs_review ? "warn" : "ok"}`}>
-                {result.needs_review ? "Needs Review" : "Auto-Approved"}
-              </span>
-            </div>
-            {result.review_flags.map((flag, idx) => (
-              <div key={idx} style={{ fontSize: "0.78rem", marginTop: 6, color: "var(--warn)" }}>
-                [{flag.severity.toUpperCase()}] {flag.reason}
-              </div>
-            ))}
+            <div className="raw-ocr">{pageOcr?.full_text || "No OCR output for this page."}</div>
           </div>
-        )}
-
-        <h2>Extracted Fields</h2>
-        {draft && (
-          <div className="card">
-            <label className="field">
-              Invoice Number
-              <input
-                value={draft.invoice_number ?? ""}
-                onChange={(e) => setDraft({ ...draft, invoice_number: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              Invoice Date (YYYY-MM-DD)
-              <input
-                value={draft.invoice_date ?? ""}
-                onChange={(e) => setDraft({ ...draft, invoice_date: e.target.value || null })}
-              />
-            </label>
-            <label className="field">
-              Supplier Name
-              <input
-                value={draft.supplier.name ?? ""}
-                onChange={(e) =>
-                  setDraft({ ...draft, supplier: { ...draft.supplier, name: e.target.value } })
-                }
-              />
-            </label>
-            <label className="field">
-              Supplier GSTIN
-              <input
-                value={draft.supplier.gstin ?? ""}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    supplier: { ...draft.supplier, gstin: e.target.value || null },
-                  })
-                }
-              />
-            </label>
-            <label className="field">
-              Grand Total (INR)
-              <input
-                value={draft.tax_breakup.grand_total ?? ""}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    tax_breakup: { ...draft.tax_breakup, grand_total: e.target.value || null },
-                  })
-                }
-              />
-            </label>
-            <label className="field">
-              Review Notes
-              <textarea
-                rows={2}
-                value={reviewNotes}
-                onChange={(e) => setReviewNotes(e.target.value)}
-              />
-            </label>
-
-            <div className="btn-row">
-              <button className="primary" onClick={() => void submitReview("approved")}>
-                Approve
-              </button>
-              <button className="danger" onClick={() => void submitReview("rejected")}>
-                Reject
-              </button>
-            </div>
-          </div>
-        )}
-
-        {draft && draft.line_items.length > 0 && (
+        ) : (
           <>
-            <h2>Line Items ({draft.line_items.length})</h2>
-            <div className="card">
-              <table className="items">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Description</th>
-                    <th>Qty</th>
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {draft.line_items.map((item) => (
-                    <tr key={item.line_number}>
-                      <td>{item.line_number}</td>
-                      <td>{item.description}</td>
-                      <td>{item.quantity ?? "-"}</td>
-                      <td>{item.line_total ?? item.taxable_amount ?? "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <h2>Validation & Review Flags</h2>
+            {result && (
+              <div className="card">
+                <div>
+                  Confidence: <strong>{(result.overall_confidence * 100).toFixed(1)}%</strong> ·{" "}
+                  <span className={`badge ${result.needs_review ? "warn" : "ok"}`}>
+                    {result.needs_review ? "Needs Review" : "Auto-Approved"}
+                  </span>
+                </div>
+                {result.review_flags.map((flag, idx) => (
+                  <div key={idx} style={{ fontSize: "0.78rem", marginTop: 6, color: "var(--warn)" }}>
+                    [{flag.severity.toUpperCase()}] {flag.reason}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <h2>Extracted Fields</h2>
+            {draft && (
+              <div className="card">
+                <label className="field">
+                  Invoice Number
+                  <input
+                    value={draft.invoice_number ?? ""}
+                    onChange={(e) => setDraft({ ...draft, invoice_number: e.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  Invoice Date (YYYY-MM-DD)
+                  <input
+                    value={draft.invoice_date ?? ""}
+                    onChange={(e) => setDraft({ ...draft, invoice_date: e.target.value || null })}
+                  />
+                </label>
+                <label className="field">
+                  Supplier Name
+                  <input
+                    value={draft.supplier.name ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, supplier: { ...draft.supplier, name: e.target.value } })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  Supplier GSTIN
+                  <input
+                    value={draft.supplier.gstin ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        supplier: { ...draft.supplier, gstin: e.target.value || null },
+                      })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  Grand Total (INR)
+                  <input
+                    value={draft.tax_breakup.grand_total ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        tax_breakup: { ...draft.tax_breakup, grand_total: e.target.value || null },
+                      })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  Review Notes
+                  <textarea
+                    rows={2}
+                    value={reviewNotes}
+                    onChange={(e) => setReviewNotes(e.target.value)}
+                  />
+                </label>
+
+                <div className="btn-row">
+                  <button className="primary" onClick={() => void submitReview("approved")}>
+                    Approve
+                  </button>
+                  <button className="danger" onClick={() => void submitReview("rejected")}>
+                    Reject
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {draft && draft.line_items.length > 0 && (
+              <>
+                <h2>Line Items ({draft.line_items.length})</h2>
+                <div className="card">
+                  <table className="items">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Description</th>
+                        <th>Qty</th>
+                        <th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.line_items.map((item) => (
+                        <tr key={item.line_number}>
+                          <td>{item.line_number}</td>
+                          <td>{item.description}</td>
+                          <td>{item.quantity ?? "-"}</td>
+                          <td>{item.line_total ?? item.taxable_amount ?? "-"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </>
         )}
       </aside>

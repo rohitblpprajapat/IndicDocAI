@@ -9,6 +9,7 @@ from indicdocai.config import AppConfig, load_app_config
 from indicdocai.extraction.extractor import extract_structured_document
 from indicdocai.ingestion.loader import load_document
 from indicdocai.layout.detector import HeuristicLayoutDetector, LayoutDetector
+from indicdocai.layout.markdown_table_parser import parse_tables_from_text
 from indicdocai.layout.reading_order import sort_reading_order
 from indicdocai.layout.table_reconstructor import reconstruct_tables
 from indicdocai.ocr.base import OCRAdapter
@@ -99,6 +100,11 @@ class DocumentPipeline:
                     layout_regions=ordered_regions,
                     page_index=page.page_index,
                 )
+                if not tables and ocr_res.full_text:
+                    tables = parse_tables_from_text(
+                        ocr_res.full_text,
+                        page_index=page.page_index,
+                    )
                 all_tables.extend(tables)
         finally:
             if self._owns_adapter and self.config.hardware.sequential_unload:

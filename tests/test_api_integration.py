@@ -74,3 +74,14 @@ def test_api_upload_get_page_and_review_flow(tmp_path: Path, monkeypatch: object
     assert reviewed["status"] == "approved"
     assert reviewed["result"]["needs_review"] is False
     assert reviewed["result"]["extracted"]["invoice_number"] == "INV-REVIEWED-001"
+
+    batch = client.post(
+        "/api/v1/documents/batch",
+        files=[
+            ("files", ("doc1.png", _make_png_bytes(), "image/png")),
+            ("files", ("doc2.png", _make_png_bytes(), "image/png")),
+        ],
+        data={"engine_key": "mock", "async_mode": "false"},
+    )
+    assert batch.status_code == 200
+    assert len(batch.json()) == 2
