@@ -81,6 +81,38 @@ def _assign_to_intervals(center: float, dividers: list[float]) -> int:
     return max(0, len(dividers) - 2)
 
 
+def _cluster_x_columns(words: list[OCRWord], min_gap_px: float = 8.0) -> list[tuple[float, float]]:
+    """Find non-overlapping X-axis column intervals from word bounding boxes."""
+    if not words:
+        return []
+    intervals = sorted((w.bbox.x1, w.bbox.x2) for w in words)
+    merged: list[list[float]] = [[intervals[0][0], intervals[0][1]]]
+    for x1, x2 in intervals[1:]:
+        if x1 <= merged[-1][1] + min_gap_px:
+            merged[-1][1] = max(merged[-1][1], x2)
+        else:
+            merged.append([x1, x2])
+    return [(pair[0], pair[1]) for pair in merged]
+
+
+def _assign_x_column(word: OCRWord, col_intervals: list[tuple[float, float]]) -> int:
+    """Assign a word to the column interval with maximum horizontal overlap."""
+    best_idx = 0
+    best_overlap = -1.0
+    for idx, (cx1, cx2) in enumerate(col_intervals):
+        overlap = min(word.bbox.x2, cx2) - max(word.bbox.x1, cx1)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_idx = idx
+    if best_overlap > 0:
+        return best_idx
+    word_cx = 0.5 * (word.bbox.x1 + word.bbox.x2)
+    return min(
+        range(len(col_intervals)),
+        key=lambda i: abs(0.5 * (col_intervals[i][0] + col_intervals[i][1]) - word_cx),
+    )
+
+
 def reconstruct_tables(
     image_bgr: np.ndarray,
     words: list[OCRWord],
@@ -90,6 +122,7 @@ def reconstruct_tables(
     col_tolerance_px: float = 35.0,
 ) -> list[ReconstructedTable]:
     """Reconstruct row/column table grids from detected table regions and OCR words."""
+    del col_tolerance_px
     table_regions = [r for r in layout_regions if r.label == "table"]
     reconstructed: list[ReconstructedTable] = []
 
@@ -109,22 +142,54 @@ def reconstruct_tables(
             continue
 
         y_lines, x_lines = _detect_ruled_grid_lines(image_bgr, region.bbox)
-        use_ruled_rows = len(y_lines) >= 3
-        use_ruled_cols = len(x_lines) >= 3
+        if y_lines and any(0.5 * (w.bbox.y1 + w.bbox.y2) < y_lines[0] - 8.0 for w in table_words):
+            y_lines = [region.bbox.y1, *y_lines]
+        if y_lines and any(0.5 * (w.bbox.y1 + w.bbox.y2) > y_lines[-1] + 8.0 for w in table_words):
+            y_lines = [*y_lines, region.bbox.y2]
 
+        # Only treat horizontal lines as full row dividers if grid-ruled or densely ruled
+        y_gaps = [y_lines[i + 1] - y_lines[i] for i in range(len(y_lines) - 1)]
+        use_ruled_cols = len(x_lines) >= 3
+        use_ruled_rows = len(y_lines) >= 4 and (
+            use_ruled_cols or max(y_gaps, default=999.0) <= 65.0
+        )
+
+        # Merge bilingual stacked headers sitting above the first interior horizontal rule
+        interior_rules = [y for y in y_lines if y > region.bbox.y1 + 12.0]
+        first_rule_y = interior_rules[0] if interior_rules else None
         if not use_ruled_rows:
-            row_centers = _cluster_1d(
-                [0.5 * (w.bbox.y1 + w.bbox.y2) for w in table_words],
+            body_words = (
+                [w for w in table_words if 0.5 * (w.bbox.y1 + w.bbox.y2) > first_rule_y]
+                if first_rule_y is not None
+                else table_words
+            )
+            has_header_band = (
+                first_rule_y is not None
+                and any(0.5 * (w.bbox.y1 + w.bbox.y2) <= first_rule_y for w in table_words)
+            )
+            body_row_centers = _cluster_1d(
+                [0.5 * (w.bbox.y1 + w.bbox.y2) for w in body_words],
                 tolerance=row_tolerance_px,
             )
+            if has_header_band:
+                header_ys = [
+                    0.5 * (w.bbox.y1 + w.bbox.y2)
+                    for w in table_words
+                    if 0.5 * (w.bbox.y1 + w.bbox.y2) <= first_rule_y  # type: ignore[operator]
+                ]
+                row_centers = [sum(header_ys) / len(header_ys), *body_row_centers]
+            else:
+                row_centers = body_row_centers
+        else:
+            has_header_band = False
+            row_centers = []
+
+        col_intervals: list[tuple[float, float]] = []
         if not use_ruled_cols:
-            col_centers = _cluster_1d(
-                [w.bbox.x1 for w in table_words],
-                tolerance=col_tolerance_px,
-            )
+            col_intervals = _cluster_x_columns(table_words, min_gap_px=3.0)
 
         num_rows = len(y_lines) - 1 if use_ruled_rows else len(row_centers)
-        num_cols = len(x_lines) - 1 if use_ruled_cols else len(col_centers)
+        num_cols = len(x_lines) - 1 if use_ruled_cols else len(col_intervals)
 
         buckets: dict[tuple[int, int], list[OCRWord]] = {}
         for word in table_words:
@@ -133,16 +198,21 @@ def reconstruct_tables(
 
             if use_ruled_rows:
                 r_idx = _assign_to_intervals(cy, y_lines)
+            elif has_header_band and first_rule_y is not None and cy <= first_rule_y:
+                r_idx = 0
             else:
-                r_idx = min(range(len(row_centers)), key=lambda i: abs(row_centers[i] - cy))
+                start_idx = 1 if has_header_band else 0
+                candidates = range(start_idx, len(row_centers))
+                r_idx = (
+                    min(candidates, key=lambda i: abs(row_centers[i] - cy))
+                    if len(row_centers) > start_idx
+                    else 0
+                )
 
             if use_ruled_cols:
                 c_idx = _assign_to_intervals(cx, x_lines)
             else:
-                c_idx = min(
-                    range(len(col_centers)),
-                    key=lambda i: abs(col_centers[i] - word.bbox.x1),
-                )
+                c_idx = _assign_x_column(word, col_intervals)
 
             buckets.setdefault((r_idx, c_idx), []).append(word)
 

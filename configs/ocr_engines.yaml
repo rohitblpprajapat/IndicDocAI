@@ -1,21 +1,21 @@
 engines:
   ppocr_devanagari:
     adapter: ppocr
-    description: "PP-OCRv5 Devanagari recognition paired with PP-OCR text detector"
+    description: "PP-OCRv5 Devanagari recognition paired with PP-OCRv5 mobile detector"
     scripts: ["hi", "devanagari", "en"]
-    det_model: "PP-OCRv5_server_det"
+    det_model: "PP-OCRv5_mobile_det"
     rec_model: "devanagari_PP-OCRv5_mobile_rec"
     precision: "fp32"
-    estimated_vram_mb: 900
+    estimated_vram_mb: 700
 
   ppocr_en:
     adapter: ppocr
-    description: "PP-OCRv6 unified model (Latin/English baseline; no native Devanagari)"
+    description: "PP-OCRv5 English/Latin baseline (no native Devanagari; demonstrates script gap)"
     scripts: ["en", "latin"]
-    det_model: "PP-OCRv6_det"
-    rec_model: "PP-OCRv6_rec"
+    det_model: "PP-OCRv5_mobile_det"
+    rec_model: "en_PP-OCRv5_mobile_rec"
     precision: "fp32"
-    estimated_vram_mb: 950
+    estimated_vram_mb: 700
 
   paddleocr_vl:
     adapter: paddleocr_vl

@@ -36,12 +36,14 @@ _DOC_TYPE_PATTERNS: tuple[tuple[DocumentType, tuple[str, ...]], ...] = (
 )
 
 _INVOICE_NO_RE = re.compile(
-    r"(?:invoice\s*(?:no\.?|number|#)|bill\s*no\.?|चालान\s*(?:सं\.?|संख्या)|"
-    r"रसीद\s*(?:सं\.?|संख्या)|credit\s*note\s*no\.?)\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{2,})",
+    r"(?:invoice\s*(?:no\.?|number|#)|bill\s*no\.?|receipt\s*(?:no\.?|number)|"
+    r"packing\s*list\s*(?:no\.?|number)|credit\s*note\s*(?:no\.?|number)|"
+    r"advice\s*(?:no\.?|number)|चालान\s*(?:सं\.?|संख्या)|बीजक\s*(?:सं\.?|संख्या)|"
+    r"रसीद\s*(?:सं\.?|संख्या))[^:\n]{0,40}[:\-]\s*([A-Z0-9][A-Z0-9/\-]{2,})",
     re.IGNORECASE,
 )
 _DATE_LINE_RE = re.compile(
-    r"(?:invoice\s*date|bill\s*date|date|दिनांक|तारीख)\s*[:\-]?\s*(.+)",
+    r"(?:invoice\s*date|bill\s*date|receipt\s*date|date|दिनांक|तारीख)[^:\n]{0,40}[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _PHONE_RE = re.compile(r"(?:\+91[\s\-]?)?[6-9]\d{4}[\s\-]?\d{5}")
@@ -226,14 +228,25 @@ def extract_structured_document(
     line_items = _extract_line_items_from_tables(tables)
 
     tax_breakup = TaxBreakup(
-        subtotal=_extract_labeled_amount(lines, ("subtotal", "sub total", "taxable", "उप-योग")),
+        subtotal=_extract_labeled_amount(
+            lines, ("taxable total", "subtotal", "sub total", "taxable", "उप-योग")
+        ),
         cgst=_extract_labeled_amount(lines, ("cgst", "सीजीएसटी")),
         sgst=_extract_labeled_amount(lines, ("sgst", "एसजीएसटी")),
         igst=_extract_labeled_amount(lines, ("igst", "आईजीएसटी")),
         cess=_extract_labeled_amount(lines, ("cess", "उपकर")),
+        round_off=_extract_labeled_amount(lines, ("round off", "पूर्णांकन")),
         grand_total=_extract_labeled_amount(
             lines,
-            ("grand total", "net payable", "total amount", "कुल राशि", "महायोग"),
+            (
+                "grand total",
+                "net payable",
+                "total amount",
+                "amount paid",
+                "कुल देय राशि",
+                "कुल राशि",
+                "महायोग",
+            ),
         ),
     )
 

@@ -1,0 +1,468 @@
+"""Unified end-to-end benchmark & error-analysis generator on Hugging Face datasets.
+
+Evaluates OCR (CER, WER), table reconstruction (TEDS proxy), structured
+extraction (Field EM, Field F1), validation/review rates, latency P50/P95,
+and peak GPU VRAM sequentially across engines with JSONL checkpoint resume.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import platform
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from datasets import load_dataset
+
+from indicdocai.config import load_app_config
+from indicdocai.evaluation.metrics import compute_cer, compute_wer
+from indicdocai.evaluation.structure_metrics import (
+    compute_extraction_metrics,
+    compute_table_teds_proxy,
+)
+from indicdocai.extraction.extractor import extract_structured_document
+from indicdocai.ingestion.loader import pil_to_bgr
+from indicdocai.layout.detector import HeuristicLayoutDetector
+from indicdocai.layout.markdown_table_parser import parse_tables_from_text
+from indicdocai.layout.reading_order import sort_reading_order
+from indicdocai.layout.table_reconstructor import reconstruct_tables
+from indicdocai.ocr.registry import create_ocr_adapter
+from indicdocai.schemas.document import DocumentType, ReviewSeverity
+from indicdocai.validation.rules import validate_extracted_document
+from indicdocai.vision.quality import assess_quality, preprocess_page
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
+LOGGER = logging.getLogger("e2e_benchmark")
+
+_DOC_TYPE_MAP: dict[str, DocumentType] = {t.value: t for t in DocumentType}
+
+
+@dataclass(slots=True)
+class E2EEvalRecord:
+    """Single document evaluation record across OCR, tables, extraction, and validation."""
+
+    sample_id: str
+    engine_name: str
+    model_version: str
+    doc_type: str
+    copy_condition: str
+    text_style: str
+    digits: str
+    preprocessed: bool
+    cer: float
+    wer: float
+    table_teds: float | None
+    field_exact_match: float
+    field_token_f1: float
+    validation_errors: int
+    needs_review: bool
+    latency_ms: float
+    peak_vram_mb: float | None = None
+    failed: bool = False
+    error: str | None = None
+    cer_snippet: dict[str, str] = field(default_factory=dict)
+
+
+def _load_checkpoint(path: Path) -> list[E2EEvalRecord]:
+    if not path.exists():
+        return []
+    items: list[E2EEvalRecord] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                items.append(E2EEvalRecord(**json.loads(line)))
+    return items
+
+
+def _summarize_e2e_group(records: list[E2EEvalRecord]) -> dict[str, Any]:
+    total = len(records)
+    ok = [r for r in records if not r.failed]
+    failed_count = total - len(ok)
+    if not ok:
+        return {
+            "count": total,
+            "failed_count": failed_count,
+            "failure_rate": 1.0 if total else 0.0,
+            "mean_cer": None,
+            "mean_wer": None,
+            "mean_teds": None,
+            "field_em": None,
+            "field_f1": None,
+            "validation_error_rate": None,
+            "needs_review_rate": None,
+            "p50_latency_ms": None,
+            "p95_latency_ms": None,
+            "pages_per_min": 0.0,
+            "peak_vram_mb": None,
+        }
+
+    latencies = [r.latency_ms for r in ok]
+    teds_vals = [r.table_teds for r in ok if r.table_teds is not None]
+    vrams = [r.peak_vram_mb for r in ok if r.peak_vram_mb is not None]
+    total_min = sum(latencies) / 60000.0
+    return {
+        "count": total,
+        "failed_count": failed_count,
+        "failure_rate": round(failed_count / float(total), 4),
+        "mean_cer": round(float(np.mean([r.cer for r in ok])), 4),
+        "mean_wer": round(float(np.mean([r.wer for r in ok])), 4),
+        "mean_teds": round(float(np.mean(teds_vals)), 4) if teds_vals else None,
+        "field_em": round(float(np.mean([r.field_exact_match for r in ok])), 4),
+        "field_f1": round(float(np.mean([r.field_token_f1 for r in ok])), 4),
+        "validation_error_rate": round(
+            sum(1 for r in ok if r.validation_errors > 0) / float(len(ok)), 4
+        ),
+        "needs_review_rate": round(sum(1 for r in ok if r.needs_review) / float(len(ok)), 4),
+        "p50_latency_ms": round(float(np.percentile(latencies, 50)), 2),
+        "p95_latency_ms": round(float(np.percentile(latencies, 95)), 2),
+        "pages_per_min": round(len(ok) / total_min, 2) if total_min > 0 else 0.0,
+        "peak_vram_mb": round(max(vrams), 2) if vrams else None,
+    }
+
+
+def aggregate_e2e(records: list[E2EEvalRecord]) -> dict[str, Any]:
+    """Aggregate E2E metrics by engine and dataset stratification axes."""
+    by_engine: dict[str, list[E2EEvalRecord]] = defaultdict(list)
+    for rec in records:
+        by_engine[rec.engine_name].append(rec)
+
+    summary: dict[str, Any] = {"engines": {}}
+    dims = ("doc_type", "copy_condition", "text_style", "digits")
+    for engine, eng_records in sorted(by_engine.items()):
+        stratified: dict[str, dict[str, Any]] = {}
+        for dim in dims:
+            buckets: dict[str, list[E2EEvalRecord]] = defaultdict(list)
+            for rec in eng_records:
+                buckets[str(getattr(rec, dim))].append(rec)
+            stratified[dim] = {
+                k: _summarize_e2e_group(v) for k, v in sorted(buckets.items())
+            }
+        summary["engines"][engine] = {
+            "model_version": eng_records[0].model_version if eng_records else engine,
+            "overall": _summarize_e2e_group(eng_records),
+            "stratified": stratified,
+        }
+    return summary
+
+
+def build_error_analysis_markdown(
+    records: list[E2EEvalRecord],
+    summary: dict[str, Any],
+    metadata: dict[str, Any],
+) -> str:
+    """Generate a factual Markdown benchmark + error-analysis report."""
+    lines = [
+        "# IndicDocAI — End-to-End Benchmark & Error Analysis",
+        "",
+        f"- **Dataset:** `{metadata['dataset_id']}` (split: `{metadata['split']}`)",
+        f"- **Preprocessed:** `{metadata['preprocessed']}` | **Device:** `{metadata['device']}`",
+        f"- **Platform:** `{metadata['platform']}`",
+        "",
+        "## Overall Engine Comparison",
+        "",
+        "| Engine | Version | Docs | Fail | CER | WER | TEDS | Field EM | Field F1 | "
+        "Review % | P50 (ms) | P95 (ms) | Peak VRAM (MiB) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    for engine, data in summary.get("engines", {}).items():
+        ov = data["overall"]
+        rev_pct = (
+            f"{ov['needs_review_rate'] * 100:.1f}%"
+            if ov["needs_review_rate"] is not None
+            else "N/A"
+        )
+        lines.append(
+            f"| `{engine}` | `{data['model_version']}` | {ov['count']} | {ov['failed_count']} | "
+            f"{ov['mean_cer']} | {ov['mean_wer']} | {ov['mean_teds']} | "
+            f"{ov['field_em']} | {ov['field_f1']} | {rev_pct} | "
+            f"{ov['p50_latency_ms']} | {ov['p95_latency_ms']} | {ov['peak_vram_mb']} |"
+        )
+
+    for engine, data in summary.get("engines", {}).items():
+        lines.extend(["", f"## Stratified Error Breakdown — `{engine}`"])
+        for dim, buckets in data.get("stratified", {}).items():
+            lines.extend(
+                [
+                    "",
+                    f"### By `{dim}`",
+                    "",
+                    "| Slice | Docs | CER | WER | TEDS | Field F1 | P50 (ms) |",
+                    "|---|---:|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for key, st in buckets.items():
+                lines.append(
+                    f"| `{key}` | {st['count']} | {st['mean_cer']} | {st['mean_wer']} | "
+                    f"{st['mean_teds']} | {st['field_f1']} | {st['p50_latency_ms']} |"
+                )
+
+        eng_ok = [r for r in records if r.engine_name == engine and not r.failed]
+        worst = sorted(eng_ok, key=lambda r: r.cer, reverse=True)[:5]
+        if worst:
+            lines.extend(["", f"### Highest-CER Failure Cases — `{engine}`", ""])
+            for rec in worst:
+                lines.append(
+                    f"- `{rec.sample_id}` (`{rec.doc_type}`, `{rec.copy_condition}`, "
+                    f"`{rec.text_style}`, digits=`{rec.digits}`): "
+                    f"CER={rec.cer}, WER={rec.wer}, FieldF1={rec.field_token_f1}"
+                )
+
+    return "\n".join(lines) + "\n"
+
+
+def evaluate_rows(
+    rows: list[dict[str, Any]],
+    engines: list[str],
+    preprocess: bool,
+    device: str,
+    output_dir: Path,
+    resume: bool,
+    dataset_id: str,
+    split: str,
+) -> dict[str, Any]:
+    """Run E2E evaluation over an in-memory or loaded list/iterable of dataset rows."""
+    cfg = load_app_config()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint_path = output_dir / "e2e_results.jsonl"
+
+    records = _load_checkpoint(checkpoint_path) if resume else []
+    done_keys = {(r.engine_name, r.sample_id) for r in records}
+    if not resume and checkpoint_path.exists():
+        checkpoint_path.unlink()
+
+    detector = HeuristicLayoutDetector()
+    total_rows = len(rows)
+
+    for engine_key in engines:
+        LOGGER.info("Evaluating engine '%s' on %d documents...", engine_key, total_rows)
+        adapter = create_ocr_adapter(engine_key, device=device)
+        with adapter:
+            for idx, row in enumerate(rows):
+                sample_id = str(row.get("id", f"row-{idx}"))
+                if (engine_key, sample_id) in done_keys:
+                    continue
+
+                raw_bgr = pil_to_bgr(
+                    row["image"],
+                    max_side_px=cfg.ingestion.max_image_side_px,
+                    auto_orient_exif=cfg.ingestion.auto_orient_exif,
+                )
+                qm = assess_quality(raw_bgr, page_index=0, config=cfg.vision)
+                if preprocess:
+                    proc_bgr, updated_qm = preprocess_page(raw_bgr, metrics=qm, config=cfg.vision)
+                else:
+                    proc_bgr, updated_qm = raw_bgr, qm
+
+                ref_text = str(row.get("ocr_text", ""))
+                gt_labels_raw = row.get("labels")
+                gt_labels = (
+                    json.loads(gt_labels_raw)
+                    if isinstance(gt_labels_raw, str)
+                    else (gt_labels_raw or {})
+                )
+                gt_tables = row.get("tables") or []
+                doc_hint = _DOC_TYPE_MAP.get(str(row.get("doc_type", "")), DocumentType.UNKNOWN)
+
+                try:
+                    ocr_res = adapter.recognize_page(proc_bgr, page_index=0)
+                    regions = sort_reading_order(
+                        detector.detect(proc_bgr, ocr_page=ocr_res, page_index=0)
+                    )
+                    tables = reconstruct_tables(
+                        proc_bgr,
+                        words=ocr_res.words,
+                        layout_regions=regions,
+                        page_index=0,
+                    )
+                    if not tables and ocr_res.full_text:
+                        tables = parse_tables_from_text(ocr_res.full_text, page_index=0)
+
+                    extracted = extract_structured_document(
+                        ocr_pages=[ocr_res],
+                        layout_regions=regions,
+                        tables=tables,
+                        doc_type_hint=doc_hint,
+                    )
+                    issues, _, _, needs_review = validate_extracted_document(
+                        doc=extracted,
+                        quality_metrics=[updated_qm],
+                        ocr_pages=[ocr_res],
+                        config=cfg.validation,
+                    )
+
+                    cer = compute_cer(ref_text, ocr_res.full_text)
+                    wer = compute_wer(ref_text, ocr_res.full_text)
+                    field_scores = compute_extraction_metrics(extracted, gt_labels)
+
+                    teds_score: float | None = None
+                    if gt_tables:
+                        gt_tbl = gt_tables[0]
+                        if tables:
+                            teds_score = compute_table_teds_proxy(
+                                tables[0],
+                                gt_rows=gt_tbl.get("display_rows") or gt_tbl.get("rows", []),
+                                gt_header=gt_tbl.get("header"),
+                            )
+                        else:
+                            teds_score = 0.0
+
+                    val_errors = sum(1 for i in issues if i.severity == ReviewSeverity.ERROR)
+                    rec = E2EEvalRecord(
+                        sample_id=sample_id,
+                        engine_name=engine_key,
+                        model_version=ocr_res.model_version,
+                        doc_type=str(row.get("doc_type", "unknown")),
+                        copy_condition=str(row.get("copy_condition", "unknown")),
+                        text_style=str(row.get("text_style", "unknown")),
+                        digits=str(row.get("digits", "unknown")),
+                        preprocessed=preprocess,
+                        cer=cer,
+                        wer=wer,
+                        table_teds=teds_score,
+                        field_exact_match=field_scores["field_exact_match"],
+                        field_token_f1=field_scores["field_token_f1"],
+                        validation_errors=val_errors,
+                        needs_review=needs_review,
+                        latency_ms=ocr_res.latency_ms,
+                        peak_vram_mb=ocr_res.peak_vram_mb,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning("Engine %s failed on %s: %s", engine_key, sample_id, exc)
+                    rec = E2EEvalRecord(
+                        sample_id=sample_id,
+                        engine_name=engine_key,
+                        model_version=adapter.model_version,
+                        doc_type=str(row.get("doc_type", "unknown")),
+                        copy_condition=str(row.get("copy_condition", "unknown")),
+                        text_style=str(row.get("text_style", "unknown")),
+                        digits=str(row.get("digits", "unknown")),
+                        preprocessed=preprocess,
+                        cer=1.0,
+                        wer=1.0,
+                        table_teds=0.0 if gt_tables else None,
+                        field_exact_match=0.0,
+                        field_token_f1=0.0,
+                        validation_errors=1,
+                        needs_review=True,
+                        latency_ms=0.0,
+                        failed=True,
+                        error=str(exc),
+                    )
+
+                records.append(rec)
+                done_keys.add((engine_key, sample_id))
+                with checkpoint_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(asdict(rec), ensure_ascii=False) + "\n")
+
+                if (idx + 1) % 10 == 0 or idx + 1 == total_rows:
+                    LOGGER.info("[%s] Processed %d/%d", engine_key, idx + 1, total_rows)
+
+    summary = aggregate_e2e(records)
+    metadata = {
+        "dataset_id": dataset_id,
+        "split": split,
+        "preprocessed": preprocess,
+        "device": device,
+        "platform": platform.platform(),
+    }
+    payload = {"metadata": metadata, "summary": summary}
+
+    (output_dir / "e2e_summary.json").write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    report_md = build_error_analysis_markdown(records, summary, metadata)
+    (output_dir / "e2e_report.md").write_text(report_md, encoding="utf-8")
+    LOGGER.info("Saved E2E benchmark report to %s", output_dir)
+    return payload
+
+
+def select_stratified_indices(rows_meta: list[dict[str, Any]], limit: int) -> list[int]:
+    """Select indices round-robin across (copy_condition, doc_type, text_style, digits)."""
+    if limit >= len(rows_meta):
+        return list(range(len(rows_meta)))
+    buckets: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
+    for idx, row in enumerate(rows_meta):
+        key = (
+            str(row.get("copy_condition", "unknown")),
+            str(row.get("doc_type", "unknown")),
+            str(row.get("text_style", "unknown")),
+            str(row.get("digits", "unknown")),
+        )
+        buckets[key].append(idx)
+
+    # Interleave across copy_condition first so clean, carbon_duplicate, and photocopy get balanced
+    by_cond: dict[str, list[list[int]]] = defaultdict(list)
+    for key in sorted(buckets.keys()):
+        by_cond[key[0]].append(buckets[key])
+
+    selected: list[int] = []
+    cond_keys = sorted(by_cond.keys())
+    while len(selected) < limit:
+        progressed = False
+        for cond in cond_keys:
+            queues = by_cond[cond]
+            for queue in queues:
+                if queue and len(selected) < limit:
+                    selected.append(queue.pop(0))
+                    progressed = True
+        if not progressed:
+            break
+    return sorted(selected)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run unified end-to-end IndicDocAI benchmark.")
+    parser.add_argument(
+        "--engines",
+        default="ppocr_devanagari,paddleocr_vl,glm_ocr",
+        help="Comma-separated engine keys from configs/ocr_engines.yaml (or 'mock').",
+    )
+    parser.add_argument("--dataset-id", default="hyperbots-inc/synthetic-hindi-business-documents")
+    parser.add_argument("--split", default="test")
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--stratified-limit",
+        type=int,
+        default=None,
+        help="Select N samples stratified across copy_condition, doc_type, text_style, digits.",
+    )
+    parser.add_argument("--preprocess", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--output-dir", type=Path, default=Path("docs/reports/e2e"))
+    parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    engine_list = [e.strip() for e in args.engines.split(",") if e.strip()]
+    ds = load_dataset(args.dataset_id, split=args.split)
+    if args.stratified_limit is not None:
+        meta = ds.remove_columns(["image"])
+        indices = select_stratified_indices(list(meta), args.stratified_limit)
+        rows = [ds[i] for i in indices]
+    else:
+        limit = min(len(ds), args.limit) if args.limit is not None else len(ds)
+        rows = [ds[i] for i in range(limit)]
+    evaluate_rows(
+        rows=rows,
+        engines=engine_list,
+        preprocess=args.preprocess,
+        device=args.device,
+        output_dir=args.output_dir,
+        resume=args.resume,
+        dataset_id=args.dataset_id,
+        split=args.split,
+    )
+
+
+if __name__ == "__main__":
+    main()

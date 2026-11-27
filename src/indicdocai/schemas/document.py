@@ -138,7 +138,8 @@ class LineItem(BaseModel):
     quantity: Decimal | None = Field(default=None, ge=Decimal("0"))
     unit: str | None = None
     unit_price: Decimal | None = Field(default=None, ge=Decimal("0"))
-    tax_rate_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
+    # No upper bound: GST_RATE_UNUSUAL validation rule flags values outside [0, 28] as a warning.
+    tax_rate_pct: Decimal | None = Field(default=None, ge=Decimal("0"))
     taxable_amount: Decimal | None = Field(default=None, ge=Decimal("0"))
     line_total: Decimal | None = Field(default=None, ge=Decimal("0"))
     confidence: float = Field(ge=0.0, le=1.0, default=1.0)

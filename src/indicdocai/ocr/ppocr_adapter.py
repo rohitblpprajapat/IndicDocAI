@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Any
 
@@ -54,6 +55,7 @@ class PPOCRAdapter(OCRAdapter):
     def warmup(self) -> None:
         if self._pipeline is not None:
             return
+        os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
         try:
             from paddleocr import PaddleOCR
         except ImportError as exc:
@@ -62,13 +64,19 @@ class PPOCRAdapter(OCRAdapter):
                 "`pip install -e '.[ocr]'`."
             ) from exc
 
-        kwargs: dict[str, Any] = {"lang": self.lang}
+        kwargs: dict[str, Any] = {
+            "lang": self.lang,
+            "use_doc_orientation_classify": False,
+            "use_doc_unwarping": False,
+            "use_textline_orientation": False,
+        }
         if self.det_model_name:
             kwargs["text_detection_model_name"] = self.det_model_name
         if self.rec_model_name:
             kwargs["text_recognition_model_name"] = self.rec_model_name
         if self.device == "cpu":
             kwargs["device"] = "cpu"
+            kwargs["enable_mkldnn"] = False
         self._pipeline = PaddleOCR(**kwargs)
 
     def recognize_page(

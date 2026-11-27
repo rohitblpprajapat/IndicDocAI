@@ -71,22 +71,51 @@ def _token_f1(pred_val: str, gt_val: str) -> float:
     return round(2 * precision * recall / (precision + recall), 4)
 
 
+def _first_present(gt_labels: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        val = gt_labels.get(key)
+        if val is not None and str(val).strip() != "":
+            return val
+    return None
+
+
 def compute_extraction_metrics(
     pred: ExtractedDocument,
     gt_labels: dict[str, Any],
 ) -> dict[str, float]:
     """Compute field-level Exact Match and Token F1 against dataset ``labels`` JSON."""
+    gt_doc_no = _first_present(
+        gt_labels,
+        (
+            "invoice_number",
+            "receipt_number",
+            "packing_list_number",
+            "credit_note_number",
+            "bill_number",
+            "advice_number",
+        ),
+    )
+    gt_date = _first_present(gt_labels, ("invoice_date", "date", "bill_date"))
+    gt_seller = _first_present(
+        gt_labels, ("seller_name", "issuer_name", "shipper_name", "provider_name")
+    )
+    gt_gstin = _first_present(
+        gt_labels, ("seller_gstin", "issuer_gstin", "shipper_gstin", "provider_gstin")
+    )
+    gt_total = _first_present(
+        gt_labels, ("grand_total", "total_amount", "amount", "amount_paid")
+    )
+
     comparisons: list[tuple[str | None, str | None]] = [
-        (pred.invoice_number, gt_labels.get("invoice_number")),
+        (pred.invoice_number, str(gt_doc_no) if gt_doc_no is not None else None),
         (
             pred.invoice_date.isoformat() if pred.invoice_date else None,
-            gt_labels.get("invoice_date"),
+            str(gt_date) if gt_date is not None else None,
         ),
-        (pred.supplier.name, gt_labels.get("seller_name")),
-        (pred.supplier.gstin, gt_labels.get("seller_gstin")),
+        (pred.supplier.name, str(gt_seller) if gt_seller is not None else None),
+        (pred.supplier.gstin, str(gt_gstin) if gt_gstin is not None else None),
     ]
 
-    gt_total = gt_labels.get("grand_total") or gt_labels.get("total_amount")
     if gt_total is not None:
         gt_dec = parse_indian_amount(str(gt_total))
         pred_dec = pred.tax_breakup.grand_total

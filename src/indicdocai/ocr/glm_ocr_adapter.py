@@ -53,8 +53,10 @@ class GLMOCRAdapter(OCRAdapter):
         dtype = torch.float16 if use_cuda else torch.float32
         target_device = "cuda:0" if use_cuda else "cpu"
 
-        self._processor = AutoProcessor.from_pretrained(self.model_id)
-        self._model = AutoModelForImageTextToText.from_pretrained(
+        processor_cls: Any = AutoProcessor
+        model_cls: Any = AutoModelForImageTextToText
+        self._processor = processor_cls.from_pretrained(self.model_id)
+        self._model = model_cls.from_pretrained(
             self.model_id,
             torch_dtype=dtype,
         ).to(target_device)

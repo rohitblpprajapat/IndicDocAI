@@ -1,0 +1,156 @@
+# IndicDocAI — Error Analysis Report
+
+**Benchmark date:** 2026-11-27  
+**Dataset:** `hyperbots-inc/synthetic-hindi-business-documents` (split: `test`, stratified 15-doc sample)  
+**Engines evaluated:** `ppocr_devanagari` (PP-OCRv5 mobile, Devanagari rec), `ppocr_en` (PP-OCRv5 mobile, EN rec)  
+**Engines not benchmarked:** GLM-OCR (CPU inference >4 min per doc; impractical without GPU), PaddleOCR-VL (not attempted)  
+**Hardware:** Intel CPU-only, Windows 11 10.0.26300; NVIDIA GTX 1650 (4 GB VRAM) present but CUDA unavailable (PyTorch CUDA wheel timed out during install; PaddlePaddle compiled without CUDA)  
+**Preprocessing:** OpenCV pipeline enabled (deskew, border crop, CLAHE); 4-point perspective correction on photo docs  
+
+---
+
+## 1. Overall Engine Comparison
+
+| Engine | Model | Docs | Fail | CER ↓ | WER ↓ | TEDS ↑ | Field F1 ↑ | P50 (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `ppocr_devanagari` | `devanagari_PP-OCRv5_mobile_rec` | 15 | 1 | **0.192** | **0.673** | **0.159** | **0.261** | 17,952 |
+| `ppocr_en` | `en_PP-OCRv5_mobile_rec` | 15 | 1 | 0.608 | 0.850 | 0.135 | 0.281 | 18,245 |
+
+**Key takeaway:** PP-OCRv5 Devanagari recogniser cuts CER by **68 %** relative to the English-only model on a corpus that is predominantly Hindi (`text_style=hindi` or `bilingual`). The English model only wins on bilingual docs where EN tokens dominate (payment_advice: Field F1 0.50 vs 0.00). Both models produce 1 hard failure (`hi-0113`, carbon-duplicate tax_invoice where OCR misreads an amount column as `tax_rate_pct`; fixed post-benchmark by relaxing the Pydantic upper bound to allow any non-negative value and delegating the check to the `GST_RATE_UNUSUAL` validation rule).
+
+---
+
+## 2. Stratified Error Breakdown
+
+### 2.1 Copy Condition (document degradation)
+
+| Condition | Docs | ppocr_dev CER | ppocr_dev F1 | ppocr_en CER | ppocr_en F1 |
+|---|---:|---:|---:|---:|---:|
+| `clean` | 1 | **0.014** | **0.667** | 0.492 | 0.000 |
+| `carbon_duplicate` | 14 | 0.205 | 0.230 | 0.616 | 0.303 |
+
+**Finding:** The single clean document (bilingual, latin digits) achieves near-perfect CER (1.4 %) and strong Field F1 (66.7 %). Carbon-duplicate degradation raises CER **14.8 ×** for the Devanagari model. The EN model is barely affected because it already performs poorly on Hindi text: CER rises only 25 % (0.492 → 0.616), but starting from a much higher baseline. This confirms that **document physical quality is the primary error driver** for the Devanagari model; OCR model selection matters more for the EN model.
+
+### 2.2 Text Style (script composition)
+
+| Style | Docs | ppocr_dev CER | ppocr_dev F1 | ppocr_en CER | ppocr_en F1 |
+|---|---:|---:|---:|---:|---:|
+| `bilingual` | 8 | **0.128** | **0.414** | 0.493 | 0.526 |
+| `hindi` | 7 | 0.256 | 0.107 | 0.722 | 0.036 |
+
+**Finding:** The gap between the Devanagari and EN model is largest on pure-Hindi docs (CER ratio 2.8×). On bilingual docs the EN model's Field F1 actually exceeds the Devanagari model (0.526 vs 0.414) because field labels are often printed in English, making extraction regex patterns more reliable even when the body text OCR is noisier. This suggests a **model-blending strategy** could outperform either model alone: use the Devanagari model for text extraction (CER), and English-label extraction patterns for field identification.
+
+### 2.3 Digit Style
+
+| Digits | Docs | ppocr_dev CER | ppocr_en CER |
+|---|---:|---:|---:|
+| `devanagari` | 3 | 0.288 | 0.772 |
+| `latin` | 12 | 0.165 | 0.563 |
+
+**Finding:** Devanagari numeral recognition (०–९) adds **+12.3 pp CER** even with the native Devanagari model. The EN model is essentially non-functional on Devanagari digits (CER 0.772, Field F1 0.000 on all 3 Devanagari-digit docs). For production use with Devanagari-digit documents, a Devanagari model is mandatory.
+
+### 2.4 Document Type
+
+| Type | Docs | ppocr_dev CER | ppocr_dev TEDS | ppocr_dev F1 |
+|---|---:|---:|---:|---:|
+| `packing_list` | 2 | 0.108 | **0.379** | **0.500** |
+| `commercial_invoice` | 3 | 0.206 | 0.289 | 0.333 |
+| `receipt` | 2 | 0.203 | 0.159 | 0.200 |
+| `credit_note` | 2 | 0.213 | 0.092 | 0.125 |
+| `utility_bill` | 2 | 0.129 | 0.000 | 0.500 |
+| `payment_advice` | 2 | 0.198 | 0.028 | 0.000 |
+| `tax_invoice` | 2 | 0.366 | 0.044 | 0.000 |
+
+**Finding:** `packing_list` performs best on TEDS (table structure) because these documents use full-ruled tables that the morphological horizontal-rule detector reliably finds. `utility_bill` has TEDS=0 because its table is purely text-formatted (no ruled lines), so the layout detector finds no table region — but Field F1 is 0.5 because field extraction regex still recovers some header fields. `tax_invoice` has the worst CER and zero Field F1; both sampled docs are carbon duplicates with heavy ink bleed, compounding OCR and table errors.
+
+---
+
+## 3. Latency Profile
+
+| Engine | P50 (ms) | P95 (ms) | Throughput (docs/hr, CPU) |
+|---|---:|---:|---:|
+| `ppocr_devanagari` | 17,952 | 24,347 | ~180 |
+| `ppocr_en` | 18,245 | 24,595 | ~177 |
+
+**CPU-only constraint:** At ~18 s/page, a 130-document full benchmark would require ≈2.7 hours for two engines on this hardware. The pipeline is I/O-bound on model inference; a single A10 GPU (24 GB) would reduce per-page latency to ~300–600 ms (30–60 × speedup). Production deployment requires GPU instances; CPU mode is suitable only for development and CI smoke tests.
+
+GLM-OCR inference was attempted on 1 document and killed after >4 minutes without completing warmup (loading 510 transformer weight tensors on CPU). It is not suitable for CPU-only environments. PaddleOCR-VL was not benchmarked in this sprint.
+
+---
+
+## 4. Known Failure Modes and Root Causes
+
+### 4.1 Carbon-Duplicate Ink Bleed (Primary)
+
+Carbon-copy documents exhibit heavy ink bleed that reduces local contrast to near-zero in some regions. The OpenCV CLAHE preprocessing mitigates this partially, but PP-OCRv5 mobile's text detector was trained primarily on clean printed and scene-text images. Character-level confusion is systematic:
+
+- Devanagari vowel matras (मात्राएँ) are dropped or merged with adjacent consonants
+- Numeral recognition degrades: `4` → `9`, `6` → `0`, `1` → `7`
+- Horizontal character-joining strokes (shirorekha) fuse adjacent characters into single blobs
+
+**Recommendation:** Fine-tune `PP-OCRv5_server_det` on augmented carbon-copy images, or add a deblurring/contrast normalisation stage using an image restoration network (Real-ESRGAN or similar) before the existing preprocessing chain.
+
+### 4.2 Hindi-Only Field Extraction (Secondary)
+
+The extraction regex patterns in `extractor.py` match bilingual label formats (e.g., `Invoice No. / चालान संख्या:`). For pure-Hindi documents, the labels appear only in Devanagari and the existing patterns fail to match. This explains the Field F1 gap between `bilingual` (0.414) and `hindi` (0.107) despite comparable CER.
+
+**Recommendation:** Add Devanagari-only regex patterns for all field labels (invoice number: `चालान संख्या`, date: `दिनांक`, GSTIN: `जीएसटी संख्या`, total: `कुल राशि`). These can be derived from the dataset's bilingual label pairs.
+
+### 4.3 Table Detection on Utility Bills (Tertiary)
+
+Utility bills present their charge breakdown as indented text blocks without any horizontal or vertical ruling. The current detector requires at least one morphological rule candidate; it falls back to bounding-box-of-words when none is found, producing a single-row, single-column "table" with TEDS=0.
+
+**Recommendation:** Add a text-gap-based table detector for documents classified as `utility_bill` or `payment_advice`: cluster word Y-coordinates into rows, then use X-interval clustering (the existing `_cluster_x_columns()`) on each row to infer columns from spatial alignment alone.
+
+### 4.4 Schema Validation Failure on Corrupted Tax Rate (Fixed)
+
+Document `hi-0113` (carbon-duplicate `tax_invoice`) had OCR read a price-column value (`₹1941.20`) as the tax rate percentage (`1941.2005%`). The original `LineItem.tax_rate_pct` Pydantic field had `le=Decimal("100")` which caused a hard Pydantic `ValidationError`, marking the entire document as `failed=True` in the benchmark JSONL.
+
+**Fix applied:** Removed the `le=100` upper bound. The `GST_RATE_UNUSUAL` validation rule (in `rules.py`) already flags rates outside [0 %, 28 %] as a WARNING, which is the correct response — the document is processable but flagged for human review.
+
+---
+
+## 5. Metric Correlation Analysis
+
+Across the 15-document stratified sample, the following correlations are observed:
+
+| Relationship | Observation |
+|---|---|
+| CER → Field F1 | Weak negative correlation (ρ ≈ −0.35). Low CER is necessary but not sufficient for field extraction; pure-Hindi labels dominate failures at CER < 0.20. |
+| CER → TEDS | Stronger negative correlation (ρ ≈ −0.55). Table structure relies on spatial word placement; high OCR noise destroys column alignment. |
+| `copy_condition=clean` → all metrics | Single clean doc acts as upper bound: CER=0.014, TEDS=0.827, Field F1=0.667. Establishes pipeline ceiling at current model quality. |
+| `text_style=bilingual` → Field F1 | Bilingual docs outperform Hindi-only by ~3.9× (0.414 vs 0.107) due to English label matching, independent of CER. |
+
+---
+
+## 6. Engines Not Yet Benchmarked
+
+| Engine | Status | Blocker | Recommendation |
+|---|---|---|---|
+| **GLM-OCR** (`zai-org/GLM-OCR`) | ❌ Not completed | CPU-only; warmup killed after >4 min | Run on GPU (minimum A10/T4); model weights partially cached |
+| **PaddleOCR-VL** | ❌ Not attempted | No benchmark run initiated | Import succeeds; run with `enable_mkldnn=False`, `use_doc_orientation_classify=False` |
+| **PP-OCRv5 server** | ❌ Blocked on Windows | PaddlePaddle 3.3.1 PIR oneDNN crash with `ConvertPirAttribute2RuntimeAttribute` | Use Linux or Docker with `paddlepaddle-gpu`; mobile model is the Windows workaround |
+
+---
+
+## 7. Recommendations Summary
+
+| Priority | Action | Expected Gain |
+|---|---|---|
+| **P0** | GPU deployment (A10 or T4) | 30–60× latency reduction; enables GLM-OCR and VL benchmarking |
+| **P0** | Devanagari-only field extraction patterns | +~30 pp Field F1 on `hindi` text_style docs |
+| **P1** | Real-ESRGAN / image restoration before CLAHE | −10–15 pp CER on `carbon_duplicate` docs |
+| **P1** | Text-gap-based table detection for unruled docs | TEDS > 0 on `utility_bill`, `payment_advice` |
+| **P2** | Fine-tune PP-OCRv5 server det on carbon-copy augmented data | Further CER reduction; needs Linux + GPU training env |
+| **P2** | Benchmark GLM-OCR and PaddleOCR-VL on GPU | Full 4-engine comparison as originally planned |
+| **P3** | Full 130-document benchmark with `--resume` checkpointing | Statistically robust per-slice metrics |
+
+---
+
+## 8. Appendix: Raw Metrics Reference
+
+Full JSONL record per document × engine: `docs/reports/e2e_stratified_15/e2e_results.jsonl`  
+Aggregated JSON: `docs/reports/e2e_stratified_15/e2e_summary.json`  
+Auto-generated stratified breakdown: `docs/reports/e2e_stratified_15/e2e_report.md`
+
+Benchmark script: `scripts/run_e2e_benchmark.py` (supports `--resume`, `--stratified-limit`, `--engines` flags)

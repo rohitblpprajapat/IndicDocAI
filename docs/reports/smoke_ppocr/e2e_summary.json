@@ -1,0 +1,170 @@
+{
+  "metadata": {
+    "dataset_id": "hyperbots-inc/synthetic-hindi-business-documents",
+    "split": "test",
+    "preprocessed": true,
+    "device": "cpu",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "summary": {
+    "engines": {
+      "ppocr_devanagari": {
+        "model_version": "devanagari_PP-OCRv5_mobile_rec",
+        "overall": {
+          "count": 5,
+          "failed_count": 5,
+          "failure_rate": 1.0,
+          "mean_cer": null,
+          "mean_wer": null,
+          "mean_teds": null,
+          "field_em": null,
+          "field_f1": null,
+          "validation_error_rate": null,
+          "needs_review_rate": null,
+          "p50_latency_ms": null,
+          "p95_latency_ms": null,
+          "pages_per_min": 0.0,
+          "peak_vram_mb": null
+        },
+        "stratified": {
+          "doc_type": {
+            "packing_list": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "payment_advice": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "receipt": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "tax_invoice": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "utility_bill": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            }
+          },
+          "copy_condition": {
+            "clean": {
+              "count": 5,
+              "failed_count": 5,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            }
+          },
+          "text_style": {
+            "bilingual": {
+              "count": 5,
+              "failed_count": 5,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            }
+          },
+          "digits": {
+            "latin": {
+              "count": 5,
+              "failed_count": 5,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            }
+          }
+        }
+      }
+    }
+  }
+}

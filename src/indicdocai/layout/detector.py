@@ -85,7 +85,7 @@ class HeuristicLayoutDetector(LayoutDetector):
         words = ocr_page.words if ocr_page else []
         regions: list[LayoutRegion] = []
 
-        table_boxes = self._detect_table_boxes(image_bgr)
+        table_boxes = self._detect_table_boxes(image_bgr, words=words)
         for idx, tbox in enumerate(table_boxes):
             regions.append(
                 LayoutRegion(
@@ -163,13 +163,16 @@ class HeuristicLayoutDetector(LayoutDetector):
         return outer.x1 <= cx <= outer.x2 and outer.y1 <= cy <= outer.y2
 
     @staticmethod
-    def _detect_table_boxes(image_bgr: np.ndarray) -> list[BoundingBox]:
-        """Detect ruled rectangular table regions using morphological line masks."""
+    def _detect_table_boxes(
+        image_bgr: np.ndarray,
+        words: list[OCRWord] | None = None,
+    ) -> list[BoundingBox]:
+        """Detect both fully-ruled and horizontal-rule-only business tables."""
         gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape[:2]
         _, inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
-        horiz_len = max(25, w // 12)
+        horiz_len = max(40, w // 4)
         vert_len = max(25, h // 15)
         horiz_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (horiz_len, 1))
         vert_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, vert_len))
@@ -193,7 +196,88 @@ class HeuristicLayoutDetector(LayoutDetector):
                         y2=float(y + bh),
                     )
                 )
-        boxes.sort(key=lambda b: (b.y1, b.x1))
+
+        if boxes:
+            boxes.sort(key=lambda b: (b.y1, b.x1))
+            return boxes
+
+        # Fallback for horizontal-rule-only tables (common in Indian GST invoices)
+        h_contours, _ = cv2.findContours(horiz_lines, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        rule_ys: list[tuple[int, int, int]] = []
+        for cnt in h_contours:
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            if bw >= 0.45 * w and bh <= 12:
+                rule_ys.append((y, x, x + bw))
+        rule_ys.sort(key=lambda item: item[0])
+
+        # Merge rules closer than 12px and span from top-most to bottom-most table band
+        merged_rules: list[tuple[int, int, int]] = []
+        for ry, rx1, rx2 in rule_ys:
+            if merged_rules and ry - merged_rules[-1][0] < 12:
+                py, px1, px2 = merged_rules[-1]
+                merged_rules[-1] = (py, min(px1, rx1), max(px2, rx2))
+            else:
+                merged_rules.append((ry, rx1, rx2))
+
+        if len(merged_rules) >= 2:
+            # Find the widest consecutive span of rules in the middle body (y in 18%..88%)
+            body_rules = [r for r in merged_rules if 0.18 * h <= r[0] <= 0.88 * h]
+            if len(body_rules) >= 2:
+                top_y = float(body_rules[0][0])
+                bot_y = float(body_rules[-1][0])
+                left_x = float(min(r[1] for r in body_rules))
+                right_x = float(max(r[2] for r in body_rules))
+
+                # Include the header row immediately above the first rule if OCR words exist there
+                if words:
+                    header_words = [
+                        wd
+                        for wd in words
+                        if left_x <= 0.5 * (wd.bbox.x1 + wd.bbox.x2) <= right_x
+                        and (top_y - 60.0) <= wd.bbox.y2 <= top_y + 6.0
+                    ]
+                    if len(header_words) >= 3:
+                        top_y = min(top_y, min(wd.bbox.y1 for wd in header_words) - 4.0)
+
+                    # Extend downward past the last intermediate rule while table rows continue
+                    below_words = sorted(
+                        (
+                            wd
+                            for wd in words
+                            if left_x <= 0.5 * (wd.bbox.x1 + wd.bbox.x2) <= right_x
+                            and bot_y - 4.0 <= wd.bbox.y1 <= min(0.85 * float(h), bot_y + 120.0)
+                        ),
+                        key=lambda wd: wd.bbox.y1,
+                    )
+                    prev_y = bot_y
+                    for wd in below_words:
+                        txt_l = wd.text.lower()
+                        if any(
+                            stop in txt_l
+                            for stop in (
+                                "subtotal",
+                                "taxable total",
+                                "taxable value",
+                                "कर योग्य मूल्य",
+                                "cgst",
+                                "sgst",
+                                "igst",
+                                "grand total",
+                                "total cartons",
+                                "कुल देय",
+                                "उप-योग",
+                            )
+                        ):
+                            break
+                        if wd.bbox.y1 - prev_y > 48.0:
+                            break
+                        bot_y = max(bot_y, wd.bbox.y2 + 4.0)
+                        prev_y = max(prev_y, wd.bbox.y2)
+
+                if bot_y - top_y >= 60:
+                    boxes.append(
+                        BoundingBox(x1=left_x, y1=top_y, x2=right_x, y2=bot_y)
+                    )
         return boxes
 
 
