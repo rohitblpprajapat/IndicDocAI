@@ -69,3 +69,20 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.12"
 strict = true
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = [
+    "paddleocr",
+    "paddleocr.*",
+    "torch",
+    "torch.*",
+    "transformers",
+    "transformers.*",
+    "pypdfium2",
+    "pypdfium2.*",
+    "datasets",
+    "datasets.*",
+    "huggingface_hub",
+    "huggingface_hub.*",
+]
+ignore_missing_imports = true
