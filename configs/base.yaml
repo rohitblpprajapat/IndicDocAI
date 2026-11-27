@@ -1,0 +1,29 @@
+project:
+  name: indicdocai
+  version: "0.1.0"
+
+hardware:
+  device: cuda
+  max_vram_mb: 3800
+  sequential_unload: true
+
+ingestion:
+  target_dpi: 250
+  max_image_side_px: 2400
+  auto_orient_exif: true
+
+vision:
+  enable_preprocessing: true
+  blur_laplacian_min: 60.0
+  max_skew_deg: 15.0
+  glare_highlight_ratio_max: 0.12
+  min_crop_margin_ratio: 0.01
+
+validation:
+  amount_tolerance_inr: 1.0
+  min_ocr_confidence_for_auto_approve: 0.85
+  require_gstin_checksum: false
+
+dataset:
+  primary_id: hyperbots-inc/synthetic-hindi-business-documents
+  default_split: train

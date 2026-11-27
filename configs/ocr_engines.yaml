@@ -1,0 +1,34 @@
+engines:
+  ppocr_devanagari:
+    adapter: ppocr
+    description: "PP-OCRv5 Devanagari recognition paired with PP-OCR text detector"
+    scripts: ["hi", "devanagari", "en"]
+    det_model: "PP-OCRv5_server_det"
+    rec_model: "devanagari_PP-OCRv5_mobile_rec"
+    precision: "fp32"
+    estimated_vram_mb: 900
+
+  ppocr_en:
+    adapter: ppocr
+    description: "PP-OCRv6 unified model (Latin/English baseline; no native Devanagari)"
+    scripts: ["en", "latin"]
+    det_model: "PP-OCRv6_det"
+    rec_model: "PP-OCRv6_rec"
+    precision: "fp32"
+    estimated_vram_mb: 950
+
+  paddleocr_vl:
+    adapter: paddleocr_vl
+    description: "PaddleOCR-VL-0.9B multimodal parser supporting 109 languages incl. Hindi"
+    model_id: "PaddlePaddle/PaddleOCR-VL"
+    scripts: ["hi", "en", "multilingual"]
+    precision: "fp16"
+    estimated_vram_mb: 2400
+
+  glm_ocr:
+    adapter: glm_ocr
+    description: "GLM-OCR-0.9B MIT edge VLM (<1.5 GB VRAM); empirical Hindi check required"
+    model_id: "zai-org/GLM-OCR"
+    scripts: ["en", "zh", "multilingual"]
+    precision: "fp16"
+    estimated_vram_mb: 1500

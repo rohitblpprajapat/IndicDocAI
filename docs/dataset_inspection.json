@@ -1,0 +1,1145 @@
+{
+  "dataset_id": "hyperbots-inc/synthetic-hindi-business-documents",
+  "sha": "1684ecc435957fcdacadd75fe4125678744d87a5",
+  "license": "cc-by-4.0",
+  "tags": [
+    "task_categories:image-to-text",
+    "task_categories:document-question-answering",
+    "language:hi",
+    "language:en",
+    "license:cc-by-4.0",
+    "size_categories:n<1K",
+    "format:imagefolder",
+    "modality:image",
+    "modality:text",
+    "library:datasets",
+    "library:mlcroissant",
+    "region:us",
+    "synthetic",
+    "document-ai",
+    "enterprise-documents",
+    "hyperapi",
+    "hindi",
+    "devanagari",
+    "indic",
+    "india",
+    "gst",
+    "invoices",
+    "ocr",
+    "key-information-extraction",
+    "carbon-copy",
+    "photocopy"
+  ],
+  "splits": {},
+  "sample_structures": [
+    {
+      "index": 0,
+      "columns": {
+        "image": {
+          "type": "PIL.Image",
+          "mode": "RGB",
+          "size": [
+            1240,
+            1754
+          ]
+        },
+        "id": {
+          "type": "str",
+          "length": 7,
+          "preview": "hi-0001"
+        },
+        "doc_type": {
+          "type": "str",
+          "length": 11,
+          "preview": "tax_invoice"
+        },
+        "language": {
+          "type": "str",
+          "length": 2,
+          "preview": "hi"
+        },
+        "script": {
+          "type": "str",
+          "length": 10,
+          "preview": "Devanagari"
+        },
+        "text_style": {
+          "type": "str",
+          "length": 9,
+          "preview": "bilingual"
+        },
+        "digits": {
+          "type": "str",
+          "length": 5,
+          "preview": "latin"
+        },
+        "font": {
+          "type": "str",
+          "length": 13,
+          "preview": "Devanagari MT"
+        },
+        "seed": {
+          "type": "int",
+          "value": "13400000"
+        },
+        "fields": {
+          "type": "list",
+          "length": 21,
+          "first_item": {
+            "key": {
+              "type": "str",
+              "length": 11,
+              "preview": "issuer_name"
+            },
+            "label": {
+              "type": "str",
+              "length": 10,
+              "preview": "Name / नाम"
+            },
+            "value": {
+              "type": "str",
+              "length": 22,
+              "preview": "विजय ट्रांसपोर्ट कंपनी"
+            },
+            "value_normalized": {
+              "type": "str",
+              "length": 22,
+              "preview": "विजय ट्रांसपोर्ट कंपनी"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "list",
+          "length": 1,
+          "first_item": {
+            "name": {
+              "type": "str",
+              "length": 10,
+              "preview": "line_items"
+            },
+            "columns": {
+              "type": "list",
+              "length": 8,
+              "first_item": {
+                "type": "str",
+                "length": 2,
+                "preview": "sr"
+              }
+            },
+            "header": {
+              "type": "list",
+              "length": 8,
+              "first_item": {
+                "type": "str",
+                "length": 13,
+                "preview": "Sr. / क्र.सं."
+              }
+            },
+            "rows": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "list",
+                "length": 8,
+                "first_item": {
+                  "type": "str",
+                  "length": 1,
+                  "preview": "1"
+                }
+              }
+            },
+            "display_rows": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "list",
+                "length": 8,
+                "first_item": {
+                  "type": "str",
+                  "length": 1,
+                  "preview": "1"
+                }
+              }
+            },
+            "cell_bboxes": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "list",
+                "length": 8,
+                "first_item": {
+                  "type": "list",
+                  "length": 4,
+                  "first_item": {
+                    "type": "int",
+                    "value": "96"
+                  }
+                }
+              }
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "labels": {
+          "type": "str",
+          "length": 1264,
+          "preview": "{\"invoice_number\":\"2026-27/2010\",\"invoice_date\":\"2026-08-14\",\"place_of_supply\":\"उत्तराखंड (05)\",\"supply_type\":\"intra-state\",\"seller_name\":\"विजय ट्रांसपोर्ट कंपन"
+        },
+        "ocr_text": {
+          "type": "str",
+          "length": 1679,
+          "preview": "विजय ट्रांसपोर्ट कंपनी\\nसेक्टर 82, औद्योगिक विकास केंद्र\\nदेहरादून - 248015, उत्तराखंड\\nGSTIN / जीएसटीआईएन:   05EPKFC4032C4Z0\\nPhone / फ़ोन:   +91 70265 02242\\nTAX I"
+        },
+        "lines": {
+          "type": "list",
+          "length": 38,
+          "first_item": {
+            "text": {
+              "type": "str",
+              "length": 22,
+              "preview": "विजय ट्रांसपोर्ट कंपनी"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "copy_condition": {
+          "type": "str",
+          "length": 5,
+          "preview": "clean"
+        },
+        "copy_designation": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_offset": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_opacity": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "photocopy_generations": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_printed": {
+          "type": "int",
+          "value": "5"
+        },
+        "table_rules_visible": {
+          "type": "int",
+          "value": "5"
+        },
+        "min_field_ink_retention": {
+          "type": "float",
+          "value": "1.0"
+        },
+        "indian_grouped_amounts": {
+          "type": "int",
+          "value": "2"
+        }
+      }
+    },
+    {
+      "index": 1,
+      "columns": {
+        "image": {
+          "type": "PIL.Image",
+          "mode": "RGB",
+          "size": [
+            1240,
+            1754
+          ]
+        },
+        "id": {
+          "type": "str",
+          "length": 7,
+          "preview": "hi-0002"
+        },
+        "doc_type": {
+          "type": "str",
+          "length": 7,
+          "preview": "receipt"
+        },
+        "language": {
+          "type": "str",
+          "length": 2,
+          "preview": "hi"
+        },
+        "script": {
+          "type": "str",
+          "length": 10,
+          "preview": "Devanagari"
+        },
+        "text_style": {
+          "type": "str",
+          "length": 9,
+          "preview": "bilingual"
+        },
+        "digits": {
+          "type": "str",
+          "length": 5,
+          "preview": "latin"
+        },
+        "font": {
+          "type": "str",
+          "length": 14,
+          "preview": "ITF Devanagari"
+        },
+        "seed": {
+          "type": "int",
+          "value": "13400001"
+        },
+        "fields": {
+          "type": "list",
+          "length": 11,
+          "first_item": {
+            "key": {
+              "type": "str",
+              "length": 11,
+              "preview": "issuer_name"
+            },
+            "label": {
+              "type": "str",
+              "length": 10,
+              "preview": "Name / नाम"
+            },
+            "value": {
+              "type": "str",
+              "length": 23,
+              "preview": "अन्नपूर्णा किराना भंडार"
+            },
+            "value_normalized": {
+              "type": "str",
+              "length": 23,
+              "preview": "अन्नपूर्णा किराना भंडार"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "list",
+          "length": 0,
+          "first_item": null
+        },
+        "labels": {
+          "type": "str",
+          "length": 356,
+          "preview": "{\"receipt_type\":\"payment_receipt\",\"receipt_number\":\"RCPT/2026-27/0623\",\"date\":\"2026-10-31\",\"issuer_name\":\"अन्नपूर्णा किराना भंडार\",\"issuer_gstin\":\"23FIJFR6584M3"
+        },
+        "ocr_text": {
+          "type": "str",
+          "length": 687,
+          "preview": "अन्नपूर्णा किराना भंडार\\nशॉप नं. 117, न्यू मार्केट\\nभोपाल - 462065, मध्य प्रदेश\\nGSTIN / जीएसटीआईएन:   23FIJFR6584M3ZW\\nPhone / फ़ोन:   +91 75560 56338\\nRECEIPT / भु"
+        },
+        "lines": {
+          "type": "list",
+          "length": 17,
+          "first_item": {
+            "text": {
+              "type": "str",
+              "length": 23,
+              "preview": "अन्नपूर्णा किराना भंडार"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "copy_condition": {
+          "type": "str",
+          "length": 5,
+          "preview": "clean"
+        },
+        "copy_designation": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_offset": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_opacity": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "photocopy_generations": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_printed": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_visible": {
+          "type": "int",
+          "value": "0"
+        },
+        "min_field_ink_retention": {
+          "type": "float",
+          "value": "1.0"
+        },
+        "indian_grouped_amounts": {
+          "type": "int",
+          "value": "0"
+        }
+      }
+    },
+    {
+      "index": 2,
+      "columns": {
+        "image": {
+          "type": "PIL.Image",
+          "mode": "RGB",
+          "size": [
+            1240,
+            1754
+          ]
+        },
+        "id": {
+          "type": "str",
+          "length": 7,
+          "preview": "hi-0003"
+        },
+        "doc_type": {
+          "type": "str",
+          "length": 12,
+          "preview": "utility_bill"
+        },
+        "language": {
+          "type": "str",
+          "length": 2,
+          "preview": "hi"
+        },
+        "script": {
+          "type": "str",
+          "length": 10,
+          "preview": "Devanagari"
+        },
+        "text_style": {
+          "type": "str",
+          "length": 9,
+          "preview": "bilingual"
+        },
+        "digits": {
+          "type": "str",
+          "length": 5,
+          "preview": "latin"
+        },
+        "font": {
+          "type": "str",
+          "length": 20,
+          "preview": "Devanagari Sangam MN"
+        },
+        "seed": {
+          "type": "int",
+          "value": "13400002"
+        },
+        "fields": {
+          "type": "list",
+          "length": 15,
+          "first_item": {
+            "key": {
+              "type": "str",
+              "length": 11,
+              "preview": "issuer_name"
+            },
+            "label": {
+              "type": "str",
+              "length": 10,
+              "preview": "Name / नाम"
+            },
+            "value": {
+              "type": "str",
+              "length": 32,
+              "preview": "प्रदेश ऊर्जा वितरण कंपनी लिमिटेड"
+            },
+            "value_normalized": {
+              "type": "str",
+              "length": 32,
+              "preview": "प्रदेश ऊर्जा वितरण कंपनी लिमिटेड"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "list",
+          "length": 2,
+          "first_item": {
+            "name": {
+              "type": "str",
+              "length": 14,
+              "preview": "meter_readings"
+            },
+            "columns": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "str",
+                "length": 12,
+                "preview": "meter_number"
+              }
+            },
+            "header": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "str",
+                "length": 24,
+                "preview": "Meter No. / मीटर क्रमांक"
+              }
+            },
+            "rows": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 4,
+                "first_item": {
+                  "type": "str",
+                  "length": 9,
+                  "preview": "JB0513733"
+                }
+              }
+            },
+            "display_rows": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 4,
+                "first_item": {
+                  "type": "str",
+                  "length": 9,
+                  "preview": "JB0513733"
+                }
+              }
+            },
+            "cell_bboxes": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 4,
+                "first_item": {
+                  "type": "list",
+                  "length": 4,
+                  "first_item": {
+                    "type": "int",
+                    "value": "167"
+                  }
+                }
+              }
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "labels": {
+          "type": "str",
+          "length": 756,
+          "preview": "{\"utility_name\":\"प्रदेश ऊर्जा वितरण कंपनी लिमिटेड\",\"consumer_number\":\"6426218432\",\"meter_number\":\"JB0513733\",\"connection_type\":\"commercial\",\"sanctioned_load_kw\""
+        },
+        "ocr_text": {
+          "type": "str",
+          "length": 1312,
+          "preview": "प्रदेश ऊर्जा वितरण कंपनी लिमिटेड\\nगोदाम नं. 42, ट्रांसपोर्ट नगर\\nमुंबई - 400080, महाराष्ट्र\\nGSTIN / जीएसटीआईएन:   27CACFD6811C3ZS\\nPhone / फ़ोन:   1912\\nELECTRICITY"
+        },
+        "lines": {
+          "type": "list",
+          "length": 29,
+          "first_item": {
+            "text": {
+              "type": "str",
+              "length": 32,
+              "preview": "प्रदेश ऊर्जा वितरण कंपनी लिमिटेड"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "copy_condition": {
+          "type": "str",
+          "length": 5,
+          "preview": "clean"
+        },
+        "copy_designation": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_offset": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_opacity": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "photocopy_generations": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_printed": {
+          "type": "int",
+          "value": "10"
+        },
+        "table_rules_visible": {
+          "type": "int",
+          "value": "10"
+        },
+        "min_field_ink_retention": {
+          "type": "float",
+          "value": "1.0"
+        },
+        "indian_grouped_amounts": {
+          "type": "int",
+          "value": "0"
+        }
+      }
+    },
+    {
+      "index": 3,
+      "columns": {
+        "image": {
+          "type": "PIL.Image",
+          "mode": "RGB",
+          "size": [
+            1240,
+            1754
+          ]
+        },
+        "id": {
+          "type": "str",
+          "length": 7,
+          "preview": "hi-0004"
+        },
+        "doc_type": {
+          "type": "str",
+          "length": 14,
+          "preview": "payment_advice"
+        },
+        "language": {
+          "type": "str",
+          "length": 2,
+          "preview": "hi"
+        },
+        "script": {
+          "type": "str",
+          "length": 10,
+          "preview": "Devanagari"
+        },
+        "text_style": {
+          "type": "str",
+          "length": 9,
+          "preview": "bilingual"
+        },
+        "digits": {
+          "type": "str",
+          "length": 5,
+          "preview": "latin"
+        },
+        "font": {
+          "type": "str",
+          "length": 13,
+          "preview": "Devanagari MT"
+        },
+        "seed": {
+          "type": "int",
+          "value": "13400003"
+        },
+        "fields": {
+          "type": "list",
+          "length": 16,
+          "first_item": {
+            "key": {
+              "type": "str",
+              "length": 11,
+              "preview": "issuer_name"
+            },
+            "label": {
+              "type": "str",
+              "length": 10,
+              "preview": "Name / नाम"
+            },
+            "value": {
+              "type": "str",
+              "length": 16,
+              "preview": "सिंह ऑटो पार्ट्स"
+            },
+            "value_normalized": {
+              "type": "str",
+              "length": 16,
+              "preview": "सिंह ऑटो पार्ट्स"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "list",
+          "length": 1,
+          "first_item": {
+            "name": {
+              "type": "str",
+              "length": 16,
+              "preview": "invoices_settled"
+            },
+            "columns": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "str",
+                "length": 2,
+                "preview": "sr"
+              }
+            },
+            "header": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "str",
+                "length": 13,
+                "preview": "Sr. / क्र.सं."
+              }
+            },
+            "rows": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "str",
+                  "length": 1,
+                  "preview": "1"
+                }
+              }
+            },
+            "display_rows": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "str",
+                  "length": 1,
+                  "preview": "1"
+                }
+              }
+            },
+            "cell_bboxes": {
+              "type": "list",
+              "length": 1,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "list",
+                  "length": 4,
+                  "first_item": {
+                    "type": "int",
+                    "value": "101"
+                  }
+                }
+              }
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "labels": {
+          "type": "str",
+          "length": 572,
+          "preview": "{\"advice_number\":\"PA/2026-27/0211\",\"payment_date\":\"2026-04-30\",\"payment_mode\":\"IMPS\",\"utr_number\":\"NVBKN441064998003\",\"payer_name\":\"सिंह ऑटो पार्ट्स\",\"payer_gst"
+        },
+        "ocr_text": {
+          "type": "str",
+          "length": 1107,
+          "preview": "सिंह ऑटो पार्ट्स\\nशॉप नं. 182, न्यू मार्केट\\nरायपुर - 492094, छत्तीसगढ़\\nGSTIN / जीएसटीआईएन:   22SOLCM7355Y7ZV\\nPhone / फ़ोन:   +91 83728 95312\\nPAYMENT ADVICE / भुग"
+        },
+        "lines": {
+          "type": "list",
+          "length": 26,
+          "first_item": {
+            "text": {
+              "type": "str",
+              "length": 16,
+              "preview": "सिंह ऑटो पार्ट्स"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "copy_condition": {
+          "type": "str",
+          "length": 5,
+          "preview": "clean"
+        },
+        "copy_designation": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_offset": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_opacity": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "photocopy_generations": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_printed": {
+          "type": "int",
+          "value": "5"
+        },
+        "table_rules_visible": {
+          "type": "int",
+          "value": "5"
+        },
+        "min_field_ink_retention": {
+          "type": "float",
+          "value": "1.0"
+        },
+        "indian_grouped_amounts": {
+          "type": "int",
+          "value": "4"
+        }
+      }
+    },
+    {
+      "index": 4,
+      "columns": {
+        "image": {
+          "type": "PIL.Image",
+          "mode": "RGB",
+          "size": [
+            1240,
+            1754
+          ]
+        },
+        "id": {
+          "type": "str",
+          "length": 7,
+          "preview": "hi-0005"
+        },
+        "doc_type": {
+          "type": "str",
+          "length": 12,
+          "preview": "packing_list"
+        },
+        "language": {
+          "type": "str",
+          "length": 2,
+          "preview": "hi"
+        },
+        "script": {
+          "type": "str",
+          "length": 10,
+          "preview": "Devanagari"
+        },
+        "text_style": {
+          "type": "str",
+          "length": 9,
+          "preview": "bilingual"
+        },
+        "digits": {
+          "type": "str",
+          "length": 5,
+          "preview": "latin"
+        },
+        "font": {
+          "type": "str",
+          "length": 19,
+          "preview": "Kohinoor Devanagari"
+        },
+        "seed": {
+          "type": "int",
+          "value": "13400004"
+        },
+        "fields": {
+          "type": "list",
+          "length": 14,
+          "first_item": {
+            "key": {
+              "type": "str",
+              "length": 11,
+              "preview": "issuer_name"
+            },
+            "label": {
+              "type": "str",
+              "length": 10,
+              "preview": "Name / नाम"
+            },
+            "value": {
+              "type": "str",
+              "length": 19,
+              "preview": "महालक्ष्मी राइस मिल"
+            },
+            "value_normalized": {
+              "type": "str",
+              "length": 19,
+              "preview": "महालक्ष्मी राइस मिल"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "list",
+          "length": 1,
+          "first_item": {
+            "name": {
+              "type": "str",
+              "length": 7,
+              "preview": "cartons"
+            },
+            "columns": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "str",
+                "length": 7,
+                "preview": "cartons"
+              }
+            },
+            "header": {
+              "type": "list",
+              "length": 6,
+              "first_item": {
+                "type": "str",
+                "length": 23,
+                "preview": "Carton No. / कार्टन सं."
+              }
+            },
+            "rows": {
+              "type": "list",
+              "length": 8,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "str",
+                  "length": 3,
+                  "preview": "1-2"
+                }
+              }
+            },
+            "display_rows": {
+              "type": "list",
+              "length": 8,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "str",
+                  "length": 3,
+                  "preview": "1-2"
+                }
+              }
+            },
+            "cell_bboxes": {
+              "type": "list",
+              "length": 8,
+              "first_item": {
+                "type": "list",
+                "length": 6,
+                "first_item": {
+                  "type": "list",
+                  "length": 4,
+                  "first_item": {
+                    "type": "int",
+                    "value": "125"
+                  }
+                }
+              }
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "labels": {
+          "type": "str",
+          "length": 1618,
+          "preview": "{\"packing_list_number\":\"PL/2026-27/0115\",\"date\":\"2026-11-01\",\"invoice_number\":\"INV/2026-27/0415\",\"marks\":\"XQK/181\",\"shipper_name\":\"महालक्ष्मी राइस मिल\",\"shipper"
+        },
+        "ocr_text": {
+          "type": "str",
+          "length": 1348,
+          "preview": "महालक्ष्मी राइस मिल\\nप्लॉट नं. 69, औद्योगिक क्षेत्र\\nइंदौर - 452065, मध्य प्रदेश\\nGSTIN / जीएसटीआईएन:   23USMCD3267I2ZX\\nPhone / फ़ोन:   +91 99825 55761\\nPACKING LIS"
+        },
+        "lines": {
+          "type": "list",
+          "length": 30,
+          "first_item": {
+            "text": {
+              "type": "str",
+              "length": 19,
+              "preview": "महालक्ष्मी राइस मिल"
+            },
+            "bbox": {
+              "type": "list",
+              "length": 4,
+              "first_item": {
+                "type": "int",
+                "value": "70"
+              }
+            }
+          }
+        },
+        "copy_condition": {
+          "type": "str",
+          "length": 5,
+          "preview": "clean"
+        },
+        "copy_designation": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_offset": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "ghost_opacity": {
+          "type": "NoneType",
+          "value": "None"
+        },
+        "photocopy_generations": {
+          "type": "int",
+          "value": "0"
+        },
+        "table_rules_printed": {
+          "type": "int",
+          "value": "5"
+        },
+        "table_rules_visible": {
+          "type": "int",
+          "value": "5"
+        },
+        "min_field_ink_retention": {
+          "type": "float",
+          "value": "1.0"
+        },
+        "indian_grouped_amounts": {
+          "type": "int",
+          "value": "0"
+        }
+      }
+    }
+  ],
+  "available_splits": [
+    "test"
+  ],
+  "features": {
+    "image": "Image(mode=None, decode=True, id=None)",
+    "id": "Value(dtype='string', id=None)",
+    "doc_type": "Value(dtype='string', id=None)",
+    "language": "Value(dtype='string', id=None)",
+    "script": "Value(dtype='string', id=None)",
+    "text_style": "Value(dtype='string', id=None)",
+    "digits": "Value(dtype='string', id=None)",
+    "font": "Value(dtype='string', id=None)",
+    "seed": "Value(dtype='int64', id=None)",
+    "fields": "[{'key': Value(dtype='string', id=None), 'label': Value(dtype='string', id=None), 'value': Value(dtype='string', id=None), 'value_normalized': Value(dtype='string', id=None), 'bbox': Sequence(feature=Value(dtype='int64', id=None), length=-1, id=None)}]",
+    "tables": "[{'name': Value(dtype='string', id=None), 'columns': Sequence(feature=Value(dtype='string', id=None), length=-1, id=None), 'header': Sequence(feature=Value(dtype='string', id=None), length=-1, id=None), 'rows': Sequence(feature=Sequence(feature=Value(dtype='string', id=None), length=-1, id=None), length=-1, id=None), 'display_rows': Sequence(feature=Sequence(feature=Value(dtype='string', id=None), length=-1, id=None), length=-1, id=None), 'cell_bboxes': Sequence(feature=Sequence(feature=Sequence(feature=Value(dtype='int64', id=None), length=-1, id=None), length=-1, id=None), length=-1, id=None), 'bbox': Sequence(feature=Value(dtype='int64', id=None), length=-1, id=None)}]",
+    "labels": "Value(dtype='string', id=None)",
+    "ocr_text": "Value(dtype='string', id=None)",
+    "lines": "[{'text': Value(dtype='string', id=None), 'bbox': Sequence(feature=Value(dtype='int64', id=None), length=-1, id=None)}]",
+    "copy_condition": "Value(dtype='string', id=None)",
+    "copy_designation": "Value(dtype='string', id=None)",
+    "ghost_offset": "Sequence(feature=Value(dtype='int64', id=None), length=-1, id=None)",
+    "ghost_opacity": "Value(dtype='float64', id=None)",
+    "photocopy_generations": "Value(dtype='int64', id=None)",
+    "table_rules_printed": "Value(dtype='int64', id=None)",
+    "table_rules_visible": "Value(dtype='int64', id=None)",
+    "min_field_ink_retention": "Value(dtype='float64', id=None)",
+    "indian_grouped_amounts": "Value(dtype='int64', id=None)"
+  }
+}
