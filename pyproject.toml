@@ -84,5 +84,7 @@ module = [
     "datasets.*",
     "huggingface_hub",
     "huggingface_hub.*",
+    "celery",
+    "celery.*",
 ]
 ignore_missing_imports = true
