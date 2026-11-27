@@ -1,0 +1,259 @@
+"""Document layout detection with IndicDLP label mapping and OpenCV fallback."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Any
+
+import cv2
+import numpy as np
+
+from indicdocai.schemas.document import BoundingBox, LayoutRegion, OCRPageResult, OCRWord
+
+INDICDLP_TO_CANONICAL_LABEL: dict[str, str] = {
+    "title": "title",
+    "paragraph_title": "title",
+    "doc_title": "title",
+    "header": "header",
+    "footer": "footer",
+    "page_number": "footer",
+    "table": "table",
+    "table_caption": "caption",
+    "figure": "figure",
+    "figure_caption": "caption",
+    "text": "text",
+    "paragraph": "text",
+    "list": "text",
+    "key_value": "key_value",
+    "reference": "text",
+}
+
+
+def map_layout_label(raw_label: str) -> str:
+    """Map an external detector or IndicDLP label to a canonical region type."""
+    normalized = raw_label.strip().lower().replace("-", "_").replace(" ", "_")
+    return INDICDLP_TO_CANONICAL_LABEL.get(normalized, "text")
+
+
+def _bbox_iou(a: BoundingBox, b: BoundingBox) -> float:
+    ix1 = max(a.x1, b.x1)
+    iy1 = max(a.y1, b.y1)
+    ix2 = min(a.x2, b.x2)
+    iy2 = min(a.y2, b.y2)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    inter = (ix2 - ix1) * (iy2 - iy1)
+    area_a = max(1.0, (a.x2 - a.x1) * (a.y2 - a.y1))
+    area_b = max(1.0, (b.x2 - b.x1) * (b.y2 - b.y1))
+    return inter / (area_a + area_b - inter)
+
+
+def _words_in_box(words: list[OCRWord], box: BoundingBox) -> str:
+    matched: list[OCRWord] = []
+    for word in words:
+        cx = 0.5 * (word.bbox.x1 + word.bbox.x2)
+        cy = 0.5 * (word.bbox.y1 + word.bbox.y2)
+        if box.x1 <= cx <= box.x2 and box.y1 <= cy <= box.y2:
+            matched.append(word)
+    matched.sort(key=lambda w: (round(w.bbox.y1 / 12.0), w.bbox.x1))
+    return " ".join(w.text for w in matched if w.text)
+
+
+class LayoutDetector(ABC):
+    """Abstract interface for document layout detectors."""
+
+    @abstractmethod
+    def detect(
+        self,
+        image_bgr: np.ndarray,
+        ocr_page: OCRPageResult | None = None,
+        page_index: int = 0,
+    ) -> list[LayoutRegion]:
+        """Detect structural regions on a document page."""
+
+
+class HeuristicLayoutDetector(LayoutDetector):
+    """Lightweight OpenCV + OCR spatial layout detector for business documents."""
+
+    def detect(
+        self,
+        image_bgr: np.ndarray,
+        ocr_page: OCRPageResult | None = None,
+        page_index: int = 0,
+    ) -> list[LayoutRegion]:
+        h, w = image_bgr.shape[:2]
+        words = ocr_page.words if ocr_page else []
+        regions: list[LayoutRegion] = []
+
+        table_boxes = self._detect_table_boxes(image_bgr)
+        for idx, tbox in enumerate(table_boxes):
+            regions.append(
+                LayoutRegion(
+                    region_id=f"p{page_index}_table_{idx}",
+                    label="table",
+                    bbox=tbox,
+                    reading_order=0,
+                    confidence=0.85,
+                    text=_words_in_box(words, tbox),
+                )
+            )
+
+        # Group remaining OCR words into vertical bands outside detected tables
+        non_table_words = [
+            word
+            for word in words
+            if not any(
+                _bbox_iou(word.bbox, tbox) > 0.15 or self._center_in(word.bbox, tbox)
+                for tbox in table_boxes
+            )
+        ]
+
+        header_cutoff = 0.18 * h
+        footer_cutoff = 0.88 * h
+        buckets: dict[str, list[OCRWord]] = {"header": [], "body": [], "footer": []}
+        for word in non_table_words:
+            cy = 0.5 * (word.bbox.y1 + word.bbox.y2)
+            if cy < header_cutoff:
+                buckets["header"].append(word)
+            elif cy > footer_cutoff:
+                buckets["footer"].append(word)
+            else:
+                buckets["body"].append(word)
+
+        for key, bucket_words in buckets.items():
+            if not bucket_words:
+                continue
+            label = "header" if key == "header" else ("footer" if key == "footer" else "text")
+            box = BoundingBox(
+                x1=min(wd.bbox.x1 for wd in bucket_words),
+                y1=min(wd.bbox.y1 for wd in bucket_words),
+                x2=max(wd.bbox.x2 for wd in bucket_words),
+                y2=max(wd.bbox.y2 for wd in bucket_words),
+            )
+            mean_conf = sum(wd.confidence for wd in bucket_words) / len(bucket_words)
+            regions.append(
+                LayoutRegion(
+                    region_id=f"p{page_index}_{key}_0",
+                    label=label,
+                    bbox=box,
+                    reading_order=0,
+                    confidence=round(mean_conf, 4),
+                    text=" ".join(wd.text for wd in bucket_words),
+                )
+            )
+
+        if not regions and w > 0 and h > 0:
+            regions.append(
+                LayoutRegion(
+                    region_id=f"p{page_index}_page_0",
+                    label="text",
+                    bbox=BoundingBox(x1=0.0, y1=0.0, x2=float(w), y2=float(h)),
+                    reading_order=0,
+                    confidence=1.0,
+                    text=ocr_page.full_text if ocr_page else "",
+                )
+            )
+
+        return regions
+
+    @staticmethod
+    def _center_in(inner: BoundingBox, outer: BoundingBox) -> bool:
+        cx = 0.5 * (inner.x1 + inner.x2)
+        cy = 0.5 * (inner.y1 + inner.y2)
+        return outer.x1 <= cx <= outer.x2 and outer.y1 <= cy <= outer.y2
+
+    @staticmethod
+    def _detect_table_boxes(image_bgr: np.ndarray) -> list[BoundingBox]:
+        """Detect ruled rectangular table regions using morphological line masks."""
+        gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
+        h, w = gray.shape[:2]
+        _, inv = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+        horiz_len = max(25, w // 12)
+        vert_len = max(25, h // 15)
+        horiz_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (horiz_len, 1))
+        vert_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, vert_len))
+
+        horiz_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, horiz_kernel)
+        vert_lines = cv2.morphologyEx(inv, cv2.MORPH_OPEN, vert_kernel)
+        grid = cv2.add(horiz_lines, vert_lines)
+        dilated = cv2.dilate(grid, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)), iterations=2)
+
+        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        boxes: list[BoundingBox] = []
+        min_area = 0.03 * w * h
+        for cnt in contours:
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            if bw * bh >= min_area and bw >= 0.35 * w and bh >= 60:
+                boxes.append(
+                    BoundingBox(
+                        x1=float(x),
+                        y1=float(y),
+                        x2=float(x + bw),
+                        y2=float(y + bh),
+                    )
+                )
+        boxes.sort(key=lambda b: (b.y1, b.x1))
+        return boxes
+
+
+class PaddleLayoutDetector(LayoutDetector):
+    """Optional wrapper for PaddleOCR PP-DocLayout models (IndicDLP-compatible)."""
+
+    def __init__(self, model_name: str = "PP-DocLayout_plus-L", device: str = "cuda") -> None:
+        self.model_name = model_name
+        self.device = device
+        self._detector: Any = None
+
+    def _ensure_loaded(self) -> None:
+        if self._detector is not None:
+            return
+        try:
+            from paddleocr import LayoutDetection
+        except ImportError as exc:
+            raise RuntimeError(
+                "PaddleLayoutDetector requires `paddleocr` installed (`pip install -e '.[ocr]'`)."
+            ) from exc
+        kwargs: dict[str, Any] = {"model_name": self.model_name}
+        if self.device == "cpu":
+            kwargs["device"] = "cpu"
+        self._detector = LayoutDetection(**kwargs)
+
+    def detect(
+        self,
+        image_bgr: np.ndarray,
+        ocr_page: OCRPageResult | None = None,
+        page_index: int = 0,
+    ) -> list[LayoutRegion]:
+        self._ensure_loaded()
+        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+        words = ocr_page.words if ocr_page else []
+        outputs = list(self._detector.predict(rgb, batch_size=1))
+
+        regions: list[LayoutRegion] = []
+        for idx, item in enumerate(outputs):
+            payload = item.json() if callable(getattr(item, "json", None)) else item
+            if not isinstance(payload, dict):
+                continue
+            res = payload.get("res", payload)
+            for b_idx, box_info in enumerate(res.get("boxes", [])):
+                coords = box_info.get("coordinate", [0, 0, 0, 0])
+                box = BoundingBox(
+                    x1=max(0.0, float(coords[0])),
+                    y1=max(0.0, float(coords[1])),
+                    x2=max(0.0, float(coords[2])),
+                    y2=max(0.0, float(coords[3])),
+                )
+                label = map_layout_label(str(box_info.get("label", "text")))
+                conf = float(box_info.get("score", 1.0))
+                regions.append(
+                    LayoutRegion(
+                        region_id=f"p{page_index}_dl_{idx}_{b_idx}",
+                        label=label,
+                        bbox=box,
+                        reading_order=0,
+                        confidence=max(0.0, min(1.0, conf)),
+                        text=_words_in_box(words, box),
+                    )
+                )
+        return regions

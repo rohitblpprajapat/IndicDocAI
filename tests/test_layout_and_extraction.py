@@ -1,0 +1,161 @@
+"""Tests for Phase 02 layout detection, reading order, table reconstruction, and extraction."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import cv2
+import numpy as np
+
+from indicdocai.evaluation.structure_metrics import (
+    compute_extraction_metrics,
+    compute_table_teds_proxy,
+)
+from indicdocai.extraction.extractor import extract_structured_document
+from indicdocai.extraction.normalizers import (
+    extract_gstin,
+    normalize_digits,
+    parse_indian_amount,
+    parse_indian_date,
+)
+from indicdocai.layout.detector import HeuristicLayoutDetector, map_layout_label
+from indicdocai.layout.reading_order import sort_reading_order
+from indicdocai.layout.table_reconstructor import reconstruct_tables
+from indicdocai.schemas.document import (
+    BoundingBox,
+    DocumentType,
+    LayoutRegion,
+    OCRPageResult,
+    OCRWord,
+)
+
+
+def test_indian_normalizers_devanagari_and_formats() -> None:
+    assert normalize_digits("२०२६-११-२७") == "2026-11-27"
+    assert parse_indian_amount("₹ १,२३,४५६.५०") == Decimal("123456.50")
+    assert parse_indian_amount("INR 45,000") == Decimal("45000")
+    assert parse_indian_date("14/08/2026") == date(2026, 8, 14)
+    assert parse_indian_date("२७ नवंबर 2026") == date(2026, 11, 27)
+
+    gstin, state = extract_gstin("GSTIN / जीएसटीआईएन: 05EPKFC4032C4Z0")
+    assert gstin == "05EPKFC4032C4Z0"
+    assert state == "05"
+
+
+def test_xy_cut_reading_order_two_columns() -> None:
+    regions = [
+        LayoutRegion(
+            region_id="right_col",
+            label="text",
+            bbox=BoundingBox(x1=420, y1=150, x2=760, y2=400),
+            reading_order=0,
+            confidence=0.9,
+        ),
+        LayoutRegion(
+            region_id="header",
+            label="header",
+            bbox=BoundingBox(x1=40, y1=20, x2=760, y2=90),
+            reading_order=0,
+            confidence=0.95,
+        ),
+        LayoutRegion(
+            region_id="left_col",
+            label="text",
+            bbox=BoundingBox(x1=40, y1=150, x2=360, y2=400),
+            reading_order=0,
+            confidence=0.9,
+        ),
+    ]
+    sorted_regs = sort_reading_order(regions, min_gap_px=20.0)
+    assert [r.region_id for r in sorted_regs] == ["header", "left_col", "right_col"]
+    assert [r.reading_order for r in sorted_regs] == [0, 1, 2]
+    assert map_layout_label("paragraph_title") == "title"
+
+
+def test_ruled_table_detection_reconstruction_and_extraction() -> None:
+    img = np.full((900, 800, 3), 255, dtype=np.uint8)
+    # Draw a 3-row x 4-col ruled table from (60, 300) to (740, 540)
+    for y in (300, 380, 460, 540):
+        cv2.line(img, (60, y), (740, y), (20, 20, 20), 2)
+    for x in (60, 180, 460, 600, 740):
+        cv2.line(img, (x, 300), (x, 540), (20, 20, 20), 2)
+
+    words = [
+        OCRWord(text="Sr.", bbox=BoundingBox(x1=80, y1=325, x2=140, y2=355), confidence=0.98),
+        OCRWord(
+            text="Description",
+            bbox=BoundingBox(x1=200, y1=325, x2=380, y2=355),
+            confidence=0.97,
+        ),
+        OCRWord(text="Qty", bbox=BoundingBox(x1=480, y1=325, x2=540, y2=355), confidence=0.96),
+        OCRWord(text="Amount", bbox=BoundingBox(x1=620, y1=325, x2=710, y2=355), confidence=0.97),
+        OCRWord(text="1", bbox=BoundingBox(x1=80, y1=405, x2=110, y2=435), confidence=0.99),
+        OCRWord(
+            text="Thermal Paper",
+            bbox=BoundingBox(x1=200, y1=405, x2=400, y2=435),
+            confidence=0.95,
+        ),
+        OCRWord(text="10", bbox=BoundingBox(x1=480, y1=405, x2=520, y2=435), confidence=0.98),
+        OCRWord(
+            text="1,200.00",
+            bbox=BoundingBox(x1=620, y1=405, x2=710, y2=435),
+            confidence=0.96,
+        ),
+    ]
+    full_text = (
+        "विजय ट्रांसपोर्ट कंपनी\n"
+        "GSTIN / जीएसटीआईएन: 05EPKFC4032C4Z0\n"
+        "TAX INVOICE\n"
+        "Invoice No: 2026-27/2010\n"
+        "Invoice Date: 14/08/2026\n"
+        "Subtotal: 1,200.00\n"
+        "CGST: 108.00\n"
+        "SGST: 108.00\n"
+        "Grand Total: 1,416.00"
+    )
+    ocr_page = OCRPageResult(
+        page_index=0,
+        engine_name="mock_ocr",
+        model_version="mock-1.0",
+        full_text=full_text,
+        words=words,
+        mean_confidence=0.96,
+    )
+
+    detector = HeuristicLayoutDetector()
+    regions = sort_reading_order(detector.detect(img, ocr_page=ocr_page, page_index=0))
+    tables = reconstruct_tables(img, words=words, layout_regions=regions, page_index=0)
+    assert len(tables) == 1
+    assert tables[0].num_rows == 3
+    assert tables[0].num_cols == 4
+
+    teds = compute_table_teds_proxy(
+        tables[0],
+        gt_header=["Sr.", "Description", "Qty", "Amount"],
+        gt_rows=[["1", "Thermal Paper", "10", "1,200.00"], ["", "", "", ""]],
+    )
+    assert teds > 0.6
+
+    extracted = extract_structured_document([ocr_page], regions, tables)
+    assert extracted.document_type == DocumentType.TAX_INVOICE
+    assert extracted.invoice_number == "2026-27/2010"
+    assert extracted.invoice_date == date(2026, 8, 14)
+    assert extracted.supplier.gstin == "05EPKFC4032C4Z0"
+    assert len(extracted.line_items) == 1
+    assert extracted.line_items[0].description == "Thermal Paper"
+    assert extracted.line_items[0].line_total == Decimal("1200.00")
+    assert extracted.tax_breakup.grand_total == Decimal("1416.00")
+
+    metrics = compute_extraction_metrics(
+        extracted,
+        {
+            "invoice_number": "2026-27/2010",
+            "invoice_date": "2026-08-14",
+            "seller_name": "विजय ट्रांसपोर्ट कंपनी",
+            "seller_gstin": "05EPKFC4032C4Z0",
+            "grand_total": "1416.00",
+        },
+    )
+    assert metrics["field_exact_match"] == 1.0
+    assert metrics["field_token_f1"] == 1.0
