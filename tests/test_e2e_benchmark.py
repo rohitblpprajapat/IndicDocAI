@@ -75,3 +75,64 @@ def test_e2e_benchmark_generates_summary_and_markdown(tmp_path: Path) -> None:
     assert (tmp_path / "e2e_summary.json").exists()
     assert (tmp_path / "e2e_report.md").exists()
     assert "Highest-CER Failure Cases" in (tmp_path / "e2e_report.md").read_text(encoding="utf-8")
+
+
+def _rec(sample_id: str, *, failed: bool, cer: float) -> dict[str, object]:
+    return {
+        "sample_id": sample_id,
+        "engine_name": "eng",
+        "model_version": "v1",
+        "doc_type": "receipt",
+        "copy_condition": "clean",
+        "text_style": "hindi",
+        "digits": "latin",
+        "preprocessed": True,
+        "cer": cer,
+        "wer": cer * 2,
+        "table_teds": None,
+        "field_exact_match": 0.5,
+        "field_token_f1": 0.6,
+        "validation_errors": 0,
+        "needs_review": False,
+        "latency_ms": 100.0,
+        "peak_vram_mb": None,
+        "failed": failed,
+        "error": "boom" if failed else None,
+        "cer_snippet": {},
+    }
+
+
+def test_summarize_only_uses_latest_record_per_key(tmp_path: Path) -> None:
+    from scripts.run_e2e_benchmark import summarize_only
+
+    lines = [
+        _rec("a", failed=True, cer=1.0),
+        _rec("b", failed=True, cer=1.0),
+        _rec("a", failed=False, cer=0.1),
+        _rec("b", failed=False, cer=0.3),
+    ]
+    results = tmp_path / "e2e_results.jsonl"
+    results.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+
+    payload = summarize_only(results)
+    ov = payload["summary"]["engines"]["eng"]["overall"]
+    assert ov["count"] == 2
+    assert ov["failed_count"] == 0
+    assert ov["mean_cer"] == 0.2
+    assert ov["field_f1"] == 0.6
+    assert (tmp_path / "e2e_summary.json").exists()
+    assert "| `eng` | `v1` | 2 | 0 | 0.2 |" in (tmp_path / "e2e_report.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_summarize_only_counts_real_failures(tmp_path: Path) -> None:
+    from scripts.run_e2e_benchmark import summarize_only
+
+    lines = [_rec("a", failed=False, cer=0.2), _rec("b", failed=True, cer=1.0)]
+    results = tmp_path / "e2e_results.jsonl"
+    results.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    ov = summarize_only(results)["summary"]["engines"]["eng"]["overall"]
+    assert ov["count"] == 2
+    assert ov["failed_count"] == 1
+    assert ov["mean_cer"] == 0.2

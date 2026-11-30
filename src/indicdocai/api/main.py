@@ -2,28 +2,115 @@
 
 from __future__ import annotations
 
-import base64
+import logging
+import os
+import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 import cv2
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from PIL import Image
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import desc, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from indicdocai import __version__
 from indicdocai.config import get_settings, load_app_config
-from indicdocai.db.models import DocumentRecord
+from indicdocai.db.models import DocumentRecord, normalize_gstin, normalize_invoice_number
 from indicdocai.db.session import DatabaseDuplicateChecker, get_db_session, init_db
 from indicdocai.ingestion.loader import load_document
+from indicdocai.ocr.registry import list_configured_engines
 from indicdocai.pipeline import DocumentPipeline
 from indicdocai.schemas.document import DocumentProcessingResult, ExtractedDocument
+
+logger = logging.getLogger(__name__)
+
+# Decompression-bomb guard for raster uploads (~ 16k x 12k pixels).
+Image.MAX_IMAGE_PIXELS = 200_000_000
+
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
+_CHUNK_SIZE = 1024 * 1024
+_SAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def max_upload_bytes() -> int:
+    return _env_int("INDICDOCAI_MAX_UPLOAD_MB", 25) * 1024 * 1024
+
+
+def max_pdf_pages() -> int:
+    return _env_int("INDICDOCAI_MAX_PDF_PAGES", 50)
+
+
+def max_batch_files() -> int:
+    return _env_int("INDICDOCAI_MAX_BATCH_FILES", 20)
+
+
+def sanitize_filename(name: str | None) -> str:
+    """Strip directories and unsafe characters from a client-supplied filename."""
+    base = Path((name or "").replace("\\", "/")).name
+    cleaned = _SAFE_CHARS.sub("", base).lstrip(".")
+    return cleaned or "upload"
+
+
+def _magic_matches(ext: str, head: bytes) -> bool:
+    if ext == ".pdf":
+        return head.startswith(b"%PDF-")
+    if ext == ".png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in {".jpg", ".jpeg"}:
+        return head.startswith(b"\xff\xd8\xff")
+    if ext in {".tif", ".tiff"}:
+        return head.startswith((b"II*\x00", b"MM\x00*"))
+    if ext == ".webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    return False
+
+
+def known_engine_keys() -> set[str]:
+    return {"mock", *list_configured_engines()}
+
+
+async def _read_limited(file: UploadFile) -> bytes:
+    limit = max_upload_bytes()
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds {limit // (1024 * 1024)} MB."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _count_pdf_pages(raw_bytes: bytes) -> int:
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(raw_bytes)
+    try:
+        return len(pdf)
+    finally:
+        pdf.close()
 
 
 @asynccontextmanager
@@ -48,6 +135,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+DocumentStatus = Literal["queued", "processing", "completed", "failed", "approved", "rejected"]
+
 
 class DocumentSummary(BaseModel):
     """Compact summary item for the document queue."""
@@ -61,6 +150,8 @@ class DocumentSummary(BaseModel):
     needs_review: bool
     invoice_number: str | None = None
     supplier_gstin: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
 
 
 class DocumentDetailResponse(BaseModel):
@@ -71,7 +162,18 @@ class DocumentDetailResponse(BaseModel):
     engine_key: str
     review_notes: str | None = None
     reviewed_by: str | None = None
+    error_message: str | None = None
     result: DocumentProcessingResult | None = None
+
+
+class BatchItemResult(BaseModel):
+    """Per-file outcome of a batch upload."""
+
+    filename: str
+    ok: bool
+    status_code: int
+    error: str | None = None
+    document: DocumentDetailResponse | None = None
 
 
 class ReviewUpdateRequest(BaseModel):
@@ -83,10 +185,52 @@ class ReviewUpdateRequest(BaseModel):
     reviewer: str | None = Field(default="reviewer", max_length=128)
 
 
+def _parse_result(record: DocumentRecord) -> DocumentProcessingResult | None:
+    if not record.result_json:
+        return None
+    try:
+        return DocumentProcessingResult.model_validate_json(record.result_json)
+    except ValidationError as exc:
+        logger.error("Malformed result_json for %s: %s", record.id, exc)
+        raise HTTPException(
+            status_code=500, detail="Stored result for this document is malformed."
+        ) from exc
+
+
+def _detail(
+    record: DocumentRecord, result: DocumentProcessingResult | None
+) -> DocumentDetailResponse:
+    return DocumentDetailResponse(
+        document_id=record.id,
+        status=record.status,
+        engine_key=record.engine_key,
+        review_notes=record.review_notes,
+        reviewed_by=record.reviewed_by,
+        error_message=record.error_message,
+        result=result,
+    )
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     """Liveness check endpoint."""
     return {"status": "ok", "version": __version__}
+
+
+def _run_sync_pipeline(
+    session: Session, record: DocumentRecord, raw_bytes: bytes, filename: str, doc_dir: Path
+) -> DocumentProcessingResult:
+    from indicdocai.workers.tasks import apply_result_to_record
+
+    cfg = load_app_config()
+    pages = load_document(raw_bytes, filename=filename, config=cfg.ingestion)
+    for page in pages:
+        cv2.imwrite(str(doc_dir / f"page_{page.page_index}.png"), page.image_bgr)
+    checker = DatabaseDuplicateChecker(session)
+    pipeline = DocumentPipeline(engine_key=record.engine_key, duplicate_checker=checker, config=cfg)
+    result = pipeline.process_document(raw_bytes, filename=filename, document_id=record.id)
+    apply_result_to_record(session, record, result)
+    return result
 
 
 @app.post("/api/v1/documents", response_model=DocumentDetailResponse)
@@ -97,16 +241,37 @@ async def upload_document(
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> DocumentDetailResponse:
     """Upload a PDF or image and run the document-understanding pipeline."""
-    raw_bytes = await file.read()
+    if engine_key not in known_engine_keys():
+        raise HTTPException(status_code=422, detail=f"Unknown engine_key '{engine_key}'.")
+
+    filename = sanitize_filename(file.filename)
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=415, detail=f"Unsupported file type '{ext or 'none'}'.")
+
+    raw_bytes = await _read_limited(file)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if not _magic_matches(ext, raw_bytes[:16]):
+        raise HTTPException(status_code=415, detail="File content does not match its extension.")
+    if ext == ".pdf":
+        try:
+            n_pages = _count_pdf_pages(raw_bytes)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail="Unreadable PDF.") from exc
+        if n_pages > max_pdf_pages():
+            raise HTTPException(
+                status_code=422, detail=f"PDF has {n_pages} pages; limit is {max_pdf_pages()}."
+            )
 
-    filename = file.filename or "document.png"
     doc_id = str(uuid.uuid4())
     settings = get_settings()
-    doc_dir = settings.upload_dir / doc_id
+    doc_dir = (settings.upload_dir / doc_id).resolve()
     doc_dir.mkdir(parents=True, exist_ok=True)
-    (doc_dir / filename).write_bytes(raw_bytes)
+    file_path = (doc_dir / filename).resolve()
+    if not file_path.is_relative_to(doc_dir):
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    file_path.write_bytes(raw_bytes)
 
     record = DocumentRecord(
         id=doc_id,
@@ -121,76 +286,75 @@ async def upload_document(
     if async_mode:
         from indicdocai.workers.tasks import process_document_task
 
-        encoded = base64.b64encode(raw_bytes).decode("ascii")
         process_document_task.delay(
             document_id=doc_id,
-            file_bytes_b64=encoded,
+            file_path=str(file_path),
             filename=filename,
             engine_key=engine_key,
             storage_dir=str(doc_dir),
         )
-        return DocumentDetailResponse(
-            document_id=doc_id,
-            status="queued",
-            engine_key=engine_key,
-            result=None,
+        return _detail(record, None)
+
+    try:
+        result = await run_in_threadpool(
+            _run_sync_pipeline, session, record, raw_bytes, filename, doc_dir
         )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Sync processing failed for %s", doc_id)
+        session.rollback()
+        record.status = "failed"
+        record.error_message = str(exc) or exc.__class__.__name__
+        session.commit()
+        raise HTTPException(
+            status_code=500, detail=f"Processing failed: {record.error_message}"
+        ) from exc
 
-    cfg = load_app_config()
-    pages = load_document(raw_bytes, filename=filename, config=cfg.ingestion)
-    for page in pages:
-        cv2.imwrite(str(doc_dir / f"page_{page.page_index}.png"), page.image_bgr)
-
-    checker = DatabaseDuplicateChecker(session)
-    pipeline = DocumentPipeline(engine_key=engine_key, duplicate_checker=checker, config=cfg)
-    result = pipeline.process_document(raw_bytes, filename=filename, document_id=doc_id)
-
-    record.status = "completed"
-    record.num_pages = result.num_pages
-    record.overall_confidence = result.overall_confidence
-    record.needs_review = result.needs_review
-    record.supplier_gstin = result.extracted.supplier.gstin
-    record.invoice_number = result.extracted.invoice_number
-    record.result_json = result.model_dump_json()
-    session.commit()
-
-    return DocumentDetailResponse(
-        document_id=doc_id,
-        status=record.status,
-        engine_key=record.engine_key,
-        result=result,
-    )
+    return _detail(record, result)
 
 
-@app.post("/api/v1/documents/batch", response_model=list[DocumentDetailResponse])
+@app.post("/api/v1/documents/batch", response_model=list[BatchItemResult])
 async def upload_documents_batch(
     files: list[UploadFile] = File(...),  # noqa: B008
     engine_key: str = Form("mock"),
     async_mode: bool = Form(False),
     session: Session = Depends(get_db_session),  # noqa: B008
-) -> list[DocumentDetailResponse]:
-    """Upload multiple PDFs or images in a single batch request."""
+) -> list[BatchItemResult]:
+    """Upload multiple files; each file gets its own ok/error result."""
     if not files:
         raise HTTPException(status_code=400, detail="No files provided.")
-    results: list[DocumentDetailResponse] = []
-    for upload in files:
-        res = await upload_document(
-            file=upload,
-            engine_key=engine_key,
-            async_mode=async_mode,
-            session=session,
+    if len(files) > max_batch_files():
+        raise HTTPException(
+            status_code=413, detail=f"Too many files; limit is {max_batch_files()}."
         )
-        results.append(res)
+    results: list[BatchItemResult] = []
+    for upload in files:
+        name = sanitize_filename(upload.filename)
+        try:
+            doc = await upload_document(
+                file=upload, engine_key=engine_key, async_mode=async_mode, session=session
+            )
+            results.append(BatchItemResult(filename=name, ok=True, status_code=200, document=doc))
+        except HTTPException as exc:
+            results.append(
+                BatchItemResult(
+                    filename=name, ok=False, status_code=exc.status_code, error=str(exc.detail)
+                )
+            )
     return results
 
 
 @app.get("/api/v1/documents", response_model=list[DocumentSummary])
 def list_documents(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    status: DocumentStatus | None = None,
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> list[DocumentSummary]:
     """List recently uploaded/processed documents."""
-    stmt = select(DocumentRecord).order_by(desc(DocumentRecord.created_at)).limit(limit)
+    stmt = select(DocumentRecord)
+    if status is not None:
+        stmt = stmt.where(DocumentRecord.status == status)
+    stmt = stmt.order_by(desc(DocumentRecord.created_at)).offset(offset).limit(limit)
     rows = list(session.scalars(stmt))
     return [
         DocumentSummary(
@@ -203,6 +367,8 @@ def list_documents(
             needs_review=r.needs_review,
             invoice_number=r.invoice_number,
             supplier_gstin=r.supplier_gstin,
+            error_message=r.error_message,
+            created_at=r.created_at,
         )
         for r in rows
     ]
@@ -217,19 +383,7 @@ def get_document(
     record = session.get(DocumentRecord, document_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Document not found.")
-    parsed = (
-        DocumentProcessingResult.model_validate_json(record.result_json)
-        if record.result_json
-        else None
-    )
-    return DocumentDetailResponse(
-        document_id=record.id,
-        status=record.status,
-        engine_key=record.engine_key,
-        review_notes=record.review_notes,
-        reviewed_by=record.reviewed_by,
-        result=parsed,
-    )
+    return _detail(record, _parse_result(record))
 
 
 @app.get("/api/v1/documents/{document_id}/page/{page_index}")
@@ -258,16 +412,17 @@ def review_document(
     record = session.get(DocumentRecord, document_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if record.status != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only completed documents can be reviewed (status is '{record.status}').",
+        )
 
-    parsed = (
-        DocumentProcessingResult.model_validate_json(record.result_json)
-        if record.result_json
-        else None
-    )
+    parsed = _parse_result(record)
     if parsed is not None and payload.extracted is not None:
         parsed.extracted = payload.extracted
-        record.supplier_gstin = payload.extracted.supplier.gstin
-        record.invoice_number = payload.extracted.invoice_number
+        record.supplier_gstin = normalize_gstin(payload.extracted.supplier.gstin)
+        record.invoice_number = normalize_invoice_number(payload.extracted.invoice_number)
     if parsed is not None:
         parsed.needs_review = payload.decision != "approved"
         record.result_json = parsed.model_dump_json()
@@ -276,13 +431,13 @@ def review_document(
     record.needs_review = payload.decision != "approved"
     record.review_notes = payload.review_notes
     record.reviewed_by = payload.reviewer
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Another document already has this supplier GSTIN and invoice number.",
+        ) from exc
 
-    return DocumentDetailResponse(
-        document_id=record.id,
-        status=record.status,
-        engine_key=record.engine_key,
-        review_notes=record.review_notes,
-        reviewed_by=record.reviewed_by,
-        result=parsed,
-    )
+    return _detail(record, parsed)

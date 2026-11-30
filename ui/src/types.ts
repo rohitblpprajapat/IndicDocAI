@@ -115,23 +115,42 @@ export interface DocumentProcessingResult {
   needs_review: boolean;
 }
 
+export type DocumentStatus =
+  | "queued"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "approved"
+  | "rejected";
+
 export interface DocumentSummary {
   document_id: string;
   source_filename: string;
-  status: string;
+  status: DocumentStatus;
   engine_key: string;
   num_pages: number;
   overall_confidence: number;
   needs_review: boolean;
   invoice_number?: string | null;
   supplier_gstin?: string | null;
+  error_message?: string | null;
+  created_at?: string | null;
 }
 
 export interface DocumentDetailResponse {
   document_id: string;
-  status: string;
+  status: DocumentStatus;
   engine_key: string;
   review_notes?: string | null;
   reviewed_by?: string | null;
+  error_message?: string | null;
   result?: DocumentProcessingResult | null;
+}
+
+export interface BatchItemResult {
+  filename: string;
+  ok: boolean;
+  status_code: number;
+  error?: string | null;
+  document?: DocumentDetailResponse | null;
 }

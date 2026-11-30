@@ -40,3 +40,7 @@ ui/.vite/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local agent tooling
+.needlepoint/
+agy-runs/

@@ -187,3 +187,117 @@ def test_vlm_markdown_and_html_table_parsing_populates_line_items() -> None:
     assert len(extracted.line_items) == 1
     assert extracted.line_items[0].description == "Barcode Labels"
     assert extracted.line_items[0].line_total == Decimal("1000.00")
+
+
+def _page(text: str, words: list[OCRWord] | None = None, mean: float = 0.9) -> OCRPageResult:
+    return OCRPageResult(
+        page_index=0,
+        engine_name="mock_ocr",
+        model_version="mock-1.0",
+        full_text=text,
+        words=words or [],
+        mean_confidence=mean,
+    )
+
+
+def _word(text: str, conf: float) -> OCRWord:
+    return OCRWord(text=text, bbox=BoundingBox(x1=0, y1=0, x2=10, y2=10), confidence=conf)
+
+
+def test_field_confidence_comes_from_source_line() -> None:
+    text = "Acme Traders\nInvoice No: INV-77\nGrand Total: 500.00"
+    words = [
+        _word("Acme", 0.99),
+        _word("Traders", 0.98),
+        _word("Invoice", 0.95),
+        _word("No:", 0.9),
+        _word("INV-77", 0.61),
+    ]
+    doc = extract_structured_document([_page(text, words, mean=0.8)], [], [])
+    assert doc.field_confidences["invoice_number"] == 0.61  # min of line words
+    assert doc.field_confidences["supplier.name"] == 0.98
+    assert doc.field_confidences["tax_breakup.grand_total"] == 0.8  # page mean fallback
+    assert doc.field_confidences["invoice_date"] == 0.0  # missing
+
+
+def test_party_gstins_assigned_by_labels_not_order() -> None:
+    text = (
+        "TAX INVOICE\n"
+        "Bill To: Ravi Stores\n"
+        "GSTIN: 27AAPFU0939F1ZV\n"
+        "Address line\n"
+        "Address line two\n"
+        "Supplier: Vijay Transport Co\n"
+        "GSTIN: 05EPKFC4032C4Z0\n"
+    )
+    doc = extract_structured_document([_page(text)], [], [])
+    assert doc.supplier.gstin == "05EPKFC4032C4Z0"
+    assert doc.buyer.gstin == "27AAPFU0939F1ZV"
+    assert doc.supplier.name == "Vijay Transport Co"
+
+
+def test_party_hindi_labels_and_heading_skipped() -> None:
+    text = (
+        "कर बीजक\n"
+        "विजय ट्रेडर्स\n"
+        "विक्रेता GSTIN: 05EPKFC4032C4Z0\n"
+        "क्रेता GSTIN: 09AAPFU0939F1ZV\n"
+    )
+    doc = extract_structured_document([_page(text)], [], [])
+    assert doc.supplier.gstin == "05EPKFC4032C4Z0"
+    assert doc.buyer.gstin == "09AAPFU0939F1ZV"
+    assert doc.supplier.name == "विजय ट्रेडर्स"
+
+
+def test_party_order_fallback_without_labels() -> None:
+    text = "Shop A\n05EPKFC4032C4Z0\n09AAPFU0939F1ZV"
+    doc = extract_structured_document([_page(text)], [], [])
+    assert doc.supplier.gstin == "05EPKFC4032C4Z0"
+    assert doc.buyer.gstin == "09AAPFU0939F1ZV"
+    assert doc.supplier.name == "Shop A"
+
+
+def test_labeled_amounts_ignore_percent_and_rates() -> None:
+    text = (
+        "Taxable Value: 1,000.00\n"
+        "CGST @ 9%: 90.00\n"
+        "SGST 9 % 90.00\n"
+        "IGST @18 0.00\n"
+        "Grand Total: Rs. 1,180.00/-"
+    )
+    doc = extract_structured_document([_page(text)], [], [])
+    assert doc.tax_breakup.subtotal == Decimal("1000.00")
+    assert doc.tax_breakup.cgst == Decimal("90.00")
+    assert doc.tax_breakup.sgst == Decimal("90.00")
+    assert doc.tax_breakup.igst == Decimal("0.00")
+    assert doc.tax_breakup.grand_total == Decimal("1180.00")
+
+
+def test_hindi_amount_labels() -> None:
+    text = (
+        "कर योग्य मूल्य: ₹ १,०००.००\n"
+        "केंद्रीय कर @ 9%: 90.00\n"
+        "राज्य कर @ 9%: 90.00\n"
+        "कुल: 1,180.00"
+    )
+    doc = extract_structured_document([_page(text)], [], [])
+    assert doc.tax_breakup.subtotal == Decimal("1000.00")
+    assert doc.tax_breakup.cgst == Decimal("90.00")
+    assert doc.tax_breakup.sgst == Decimal("90.00")
+    assert doc.tax_breakup.grand_total == Decimal("1180.00")
+    igst = extract_structured_document([_page("एकीकृत कर 18%: 180.00")], [], [])
+    assert igst.tax_breakup.igst == Decimal("180.00")
+
+
+def test_invoice_number_label_variants() -> None:
+    cases = {
+        "बीजक संख्या: HI-2026/09": "HI-2026/09",
+        "चालान संख्या - 4512": "4512",
+        "बिल नं. 778": "778",
+        "Invoice No. inv/2026/01": "inv/2026/01",
+        "Invoice No 2026-27/2010": "2026-27/2010",
+        "Bill No.-B12": "B12",
+    }
+    for text, expected in cases.items():
+        doc = extract_structured_document([_page(text)], [], [])
+        assert doc.invoice_number == expected, text

@@ -8,9 +8,11 @@ and peak GPU VRAM sequentially across engines with JSONL checkpoint resume.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import platform
+import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -69,15 +71,24 @@ class E2EEvalRecord:
 
 
 def _load_checkpoint(path: Path) -> list[E2EEvalRecord]:
+    """Load JSONL records, keeping only the LAST record per (engine, sample_id).
+
+    Checkpoints are append-only, so a re-run or retry appends a newer record for
+    the same key. Earlier versions kept every line, letting stale (failed)
+    records shadow or double-count the real results.
+    """
     if not path.exists():
         return []
-    items: list[E2EEvalRecord] = []
+    latest: dict[tuple[str, str], E2EEvalRecord] = {}
     with path.open("r", encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
             if line:
-                items.append(E2EEvalRecord(**json.loads(line)))
-    return items
+                rec = E2EEvalRecord(**json.loads(line))
+                key = (rec.engine_name, rec.sample_id)
+                latest.pop(key, None)
+                latest[key] = rec
+    return list(latest.values())
 
 
 def _summarize_e2e_group(records: list[E2EEvalRecord]) -> dict[str, Any]:
@@ -233,9 +244,15 @@ def evaluate_rows(
     checkpoint_path = output_dir / "e2e_results.jsonl"
 
     records = _load_checkpoint(checkpoint_path) if resume else []
+    # Failed records are retried on resume; only successful ones count as done.
+    records = [r for r in records if not r.failed]
     done_keys = {(r.engine_name, r.sample_id) for r in records}
-    if not resume and checkpoint_path.exists():
+    if checkpoint_path.exists():
         checkpoint_path.unlink()
+    if records:
+        with checkpoint_path.open("w", encoding="utf-8") as handle:
+            for rec in records:
+                handle.write(json.dumps(asdict(rec), ensure_ascii=False) + "\n")
 
     detector = HeuristicLayoutDetector()
     total_rows = len(rows)
@@ -364,7 +381,6 @@ def evaluate_rows(
                 if (idx + 1) % 10 == 0 or idx + 1 == total_rows:
                     LOGGER.info("[%s] Processed %d/%d", engine_key, idx + 1, total_rows)
 
-    summary = aggregate_e2e(records)
     metadata = {
         "dataset_id": dataset_id,
         "split": split,
@@ -372,6 +388,17 @@ def evaluate_rows(
         "device": device,
         "platform": platform.platform(),
     }
+    return write_summary_and_report(records, metadata, output_dir)
+
+
+def write_summary_and_report(
+    records: list[E2EEvalRecord],
+    metadata: dict[str, Any],
+    output_dir: Path,
+) -> dict[str, Any]:
+    """Aggregate records and write e2e_summary.json + e2e_report.md."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    summary = aggregate_e2e(records)
     payload = {"metadata": metadata, "summary": summary}
 
     (output_dir / "e2e_summary.json").write_text(
@@ -382,6 +409,27 @@ def evaluate_rows(
     (output_dir / "e2e_report.md").write_text(report_md, encoding="utf-8")
     LOGGER.info("Saved E2E benchmark report to %s", output_dir)
     return payload
+
+
+def summarize_only(results_path: Path, output_dir: Path | None = None) -> dict[str, Any]:
+    """Rebuild summary + report from an existing e2e_results.jsonl (no model runs).
+
+    Metadata is reused from an existing e2e_summary.json next to the output when present.
+    """
+    out = output_dir or results_path.parent
+    records = _load_checkpoint(results_path)
+    metadata: dict[str, Any] = {
+        "dataset_id": "unknown",
+        "split": "unknown",
+        "preprocessed": bool(records[0].preprocessed) if records else False,
+        "device": "unknown",
+        "platform": platform.platform(),
+    }
+    existing = out / "e2e_summary.json"
+    if existing.exists():
+        with contextlib.suppress(json.JSONDecodeError, AttributeError):
+            metadata.update(json.loads(existing.read_text(encoding="utf-8")).get("metadata", {}))
+    return write_summary_and_report(records, metadata, out)
 
 
 def select_stratified_indices(rows_meta: list[dict[str, Any]], limit: int) -> list[int]:
@@ -438,11 +486,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output-dir", type=Path, default=Path("docs/reports/e2e"))
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--summarize-only",
+        type=Path,
+        default=None,
+        metavar="RESULTS_JSONL",
+        help="Rebuild e2e_summary.json and e2e_report.md from an existing results JSONL.",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.summarize_only is not None:
+        out = args.output_dir if "--output-dir" in sys.argv else None
+        summarize_only(args.summarize_only, out)
+        return
     engine_list = [e.strip() for e in args.engines.split(",") if e.strip()]
     ds = load_dataset(args.dataset_id, split=args.split)
     if args.stratified_limit is not None:

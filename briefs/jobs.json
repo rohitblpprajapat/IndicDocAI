@@ -1,0 +1,5 @@
+[{"label":"api","host":"win","brief":"api.md","cwd":"..","model":"gemini-3.8-flash-high","timeout":2400,"mode":"auto"},
+ {"label":"validation","host":"win","brief":"validation.md","cwd":"..","model":"gemini-3.8-flash-high","timeout":2400,"mode":"auto"},
+ {"label":"extraction","host":"win","brief":"extraction.md","cwd":"..","model":"gemini-3.8-flash-high","timeout":2400,"mode":"auto"},
+ {"label":"ocr","host":"win","brief":"ocr.md","cwd":"..","model":"gemini-3.8-flash-high","timeout":2400,"mode":"auto"},
+ {"label":"infra","host":"win","brief":"infra.md","cwd":"..","model":"gemini-3.8-flash-high","timeout":2400,"mode":"auto"}]

@@ -10,7 +10,14 @@ import numpy as np
 from PIL import Image
 
 from indicdocai.ocr.base import OCRAdapter
-from indicdocai.ocr.vram import release_gpu_memory, track_peak_vram_mb
+from indicdocai.ocr.vlm_common import (
+    DEFAULT_MAX_NEW_TOKENS,
+    check_vram_budget,
+    confidence_from_scores,
+    resolve_torch_dtype,
+    unload_model,
+)
+from indicdocai.ocr.vram import track_peak_vram_mb
 from indicdocai.schemas.document import OCRPageResult
 
 
@@ -24,7 +31,11 @@ class GLMOCRAdapter(OCRAdapter):
         supported_scripts: tuple[str, ...] = ("en", "zh", "multilingual"),
         device: str = "cuda",
         prompt: str = "Text Recognition:",
-        max_new_tokens: int = 1024,
+        max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+        precision: str = "fp16",
+        estimated_vram_mb: float | None = None,
+        max_vram_mb: float | None = None,
+        allow_vram_overcommit: bool = False,
     ) -> None:
         self.engine_name = engine_name
         self.model_id = model_id
@@ -33,6 +44,11 @@ class GLMOCRAdapter(OCRAdapter):
         self.device = device
         self.prompt = prompt
         self.max_new_tokens = max_new_tokens
+        self.precision = precision
+        self.estimated_vram_mb = estimated_vram_mb
+        self.max_vram_mb = max_vram_mb
+        self.allow_vram_overcommit = allow_vram_overcommit
+        self.last_metadata: dict[str, Any] = {}
         self._processor: Any = None
         self._model: Any = None
 
@@ -49,8 +65,15 @@ class GLMOCRAdapter(OCRAdapter):
             ) from exc
 
         use_cuda = self.device.startswith("cuda") and torch.cuda.is_available()
-        # Turing (GTX 1650) supports float16 cleanly without bfloat16 emulation
-        dtype = torch.float16 if use_cuda else torch.float32
+        if use_cuda:
+            check_vram_budget(
+                self.engine_name,
+                self.device,
+                self.estimated_vram_mb,
+                self.max_vram_mb,
+                self.allow_vram_overcommit,
+            )
+        dtype = resolve_torch_dtype(self.precision, use_cuda)
         target_device = "cuda:0" if use_cuda else "cpu"
 
         processor_cls: Any = AutoProcessor
@@ -96,11 +119,15 @@ class GLMOCRAdapter(OCRAdapter):
             ).to(self._model.device)
 
             with torch.no_grad():
-                generated_ids = self._model.generate(
+                generation = self._model.generate(
                     **inputs,
                     max_new_tokens=self.max_new_tokens,
+                    return_dict_in_generate=True,
+                    output_scores=True,
                 )
 
+            generated_ids = getattr(generation, "sequences", generation)
+            scores = getattr(generation, "scores", None)
             input_len = int(inputs["input_ids"].shape[1])
             output_tokens = generated_ids[:, input_len:]
             decoded = self._processor.batch_decode(
@@ -110,6 +137,8 @@ class GLMOCRAdapter(OCRAdapter):
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         full_text = str(decoded).strip()
+        confidence, source = confidence_from_scores(scores, output_tokens[0], full_text)
+        self.last_metadata = {"confidence_source": source}
 
         return OCRPageResult(
             page_index=page_index,
@@ -117,12 +146,13 @@ class GLMOCRAdapter(OCRAdapter):
             model_version=self.model_version,
             full_text=full_text,
             words=[],
-            mean_confidence=1.0 if full_text else 0.0,
+            mean_confidence=confidence,
             latency_ms=latency_ms,
             peak_vram_mb=vram.peak_mb,
         )
 
     def unload(self) -> None:
+        model = self._model
         self._model = None
         self._processor = None
-        release_gpu_memory()
+        unload_model(model)

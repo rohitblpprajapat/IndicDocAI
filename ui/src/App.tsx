@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type {
+  BatchItemResult,
   DocumentDetailResponse,
   DocumentSummary,
   ExtractedDocument,
@@ -21,24 +22,47 @@ export function App() {
   const [draft, setDraft] = useState<ExtractedDocument | null>(null);
   const [reviewNotes, setReviewNotes] = useState<string>("");
 
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  async function errorText(res: Response): Promise<string> {
+    try {
+      const body = await res.json();
+      return typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`;
+    } catch {
+      return `HTTP ${res.status}`;
+    }
+  }
+
   async function refreshList() {
-    const res = await fetch("/api/v1/documents");
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/v1/documents");
+      if (!res.ok) {
+        setErrorMsg(`Could not load documents: ${await errorText(res)}`);
+        return;
+      }
       const items: DocumentSummary[] = await res.json();
       setDocs(items);
       if (!selectedId && items.length > 0) {
         setSelectedId(items[0].document_id);
       }
+    } catch (err) {
+      setErrorMsg(`Could not load documents: ${String(err)}`);
     }
   }
 
   async function loadDetail(docId: string) {
-    const res = await fetch(`/api/v1/documents/${docId}`);
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/v1/documents/${docId}`);
+      if (!res.ok) {
+        setErrorMsg(`Could not load document: ${await errorText(res)}`);
+        return;
+      }
       const payload: DocumentDetailResponse = await res.json();
       setDetail(payload);
       setDraft(payload.result?.extracted ?? null);
       setReviewNotes(payload.review_notes ?? "");
+    } catch (err) {
+      setErrorMsg(`Could not load document: ${String(err)}`);
     }
   }
 
@@ -52,15 +76,17 @@ export function App() {
     void loadDetail(selectedId);
   }, [selectedId]);
 
+  const isPending = (s?: string) => s === "queued" || s === "processing";
+  const anyPending = docs.some((d) => isPending(d.status)) || isPending(detail?.status);
+
   useEffect(() => {
-    if (!selectedId || !detail) return;
-    if (detail.status !== "queued" && detail.status !== "processing") return;
+    if (!anyPending) return;
     const timer = window.setInterval(() => {
-      void loadDetail(selectedId);
+      if (selectedId) void loadDetail(selectedId);
       void refreshList();
-    }, 2000);
+    }, 3000);
     return () => window.clearInterval(timer);
-  }, [selectedId, detail?.status]);
+  }, [anyPending, selectedId]);
 
   async function handleUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -77,23 +103,34 @@ export function App() {
           setSelectedId(created.document_id);
           setDetail(created);
           setDraft(created.result?.extracted ?? null);
-          await refreshList();
+        } else {
+          setErrorMsg(`Upload failed: ${await errorText(res)}`);
         }
+        await refreshList();
       } else {
         Array.from(files).forEach((f) => form.append("files", f));
         form.append("engine_key", engineKey);
         form.append("async_mode", String(asyncMode));
         const res = await fetch("/api/v1/documents/batch", { method: "POST", body: form });
         if (res.ok) {
-          const createdList: DocumentDetailResponse[] = await res.json();
-          if (createdList.length > 0) {
-            setSelectedId(createdList[0].document_id);
-            setDetail(createdList[0]);
-            setDraft(createdList[0].result?.extracted ?? null);
+          const items: BatchItemResult[] = await res.json();
+          const first = items.find((i) => i.ok && i.document)?.document;
+          if (first) {
+            setSelectedId(first.document_id);
+            setDetail(first);
+            setDraft(first.result?.extracted ?? null);
           }
-          await refreshList();
+          const failed = items.filter((i) => !i.ok);
+          if (failed.length > 0) {
+            setErrorMsg(failed.map((i) => `${i.filename}: ${i.error}`).join("; "));
+          }
+        } else {
+          setErrorMsg(`Batch upload failed: ${await errorText(res)}`);
         }
+        await refreshList();
       }
+    } catch (err) {
+      setErrorMsg(`Upload failed: ${String(err)}`);
     } finally {
       setUploading(false);
     }
@@ -115,6 +152,8 @@ export function App() {
       const updated: DocumentDetailResponse = await res.json();
       setDetail(updated);
       await refreshList();
+    } else {
+      setErrorMsg(`Review failed: ${await errorText(res)}`);
     }
   }
 
@@ -159,6 +198,15 @@ export function App() {
           </label>
         </div>
 
+        {errorMsg && (
+          <div className="card" style={{ color: "var(--warn)", fontSize: "0.8rem" }}>
+            {errorMsg}{" "}
+            <button type="button" onClick={() => setErrorMsg(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <h2>Document Queue ({docs.length})</h2>
         {docs.map((doc) => (
           <button
@@ -175,6 +223,11 @@ export function App() {
                 {doc.status}
               </span>
             </div>
+            {doc.status === "failed" && doc.error_message && (
+              <div style={{ fontSize: "0.72rem", color: "var(--warn)", marginTop: 4 }}>
+                {doc.error_message}
+              </div>
+            )}
           </button>
         ))}
       </aside>
@@ -273,6 +326,8 @@ export function App() {
           <div className="card">
             {detail?.status === "queued" || detail?.status === "processing"
               ? `Processing document (${detail.status})...`
+              : detail?.status === "failed"
+              ? `Processing failed: ${detail.error_message ?? "unknown error"}`
               : "Upload or select a document to inspect bounding boxes."}
           </div>
         )}

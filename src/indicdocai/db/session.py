@@ -9,7 +9,12 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from indicdocai.db.models import Base, DocumentRecord
+from indicdocai.db.models import (
+    Base,
+    DocumentRecord,
+    normalize_gstin,
+    normalize_invoice_number,
+)
 
 DEFAULT_DATABASE_URL = "sqlite:///./indicdocai_dev.db"
 
@@ -37,13 +42,14 @@ def configure_database(database_url: str) -> sessionmaker[Session]:
     SessionLocal = sessionmaker(
         bind=_ENGINE, autoflush=False, autocommit=False, expire_on_commit=False
     )
-    Base.metadata.create_all(bind=_ENGINE)
+    init_db()
     return SessionLocal
 
 
 def init_db() -> None:
-    """Create all database tables if they do not exist."""
-    Base.metadata.create_all(bind=_ENGINE)
+    """Create tables for SQLite (tests/dev); PostgreSQL schema is managed by Alembic."""
+    if _ENGINE.dialect.name == "sqlite":
+        Base.metadata.create_all(bind=_ENGINE)
 
 
 def get_db_session() -> Generator[Session, None, None]:
@@ -67,10 +73,12 @@ class DatabaseDuplicateChecker:
         invoice_number: str | None,
         document_id: str | None = None,
     ) -> bool:
-        if not supplier_gstin or not invoice_number:
+        gstin = normalize_gstin(supplier_gstin)
+        invoice = normalize_invoice_number(invoice_number)
+        if not gstin or not invoice:
             return False
         stmt = select(DocumentRecord.id).where(
-            DocumentRecord.supplier_gstin == supplier_gstin.strip().upper(),
-            DocumentRecord.invoice_number == invoice_number.strip(),
+            DocumentRecord.supplier_gstin == gstin,
+            DocumentRecord.invoice_number == invoice,
         )
         return any(existing_id != document_id for existing_id in self.session.scalars(stmt))

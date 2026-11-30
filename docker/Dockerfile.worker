@@ -1,0 +1,28 @@
+# GPU worker: runs OCR / VLM models. Requires the NVIDIA Container Toolkit on the host.
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 HF_HOME=/app/.cache/huggingface
+
+RUN apt-get update && apt-get install -y --no-install-recommends software-properties-common \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    python3.12 python3.12-venv libgl1 libglib2.0-0 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.12 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+WORKDIR /app
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --upgrade pip && pip install ".[ocr,vlm]"
+
+COPY configs ./configs
+
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /app/uploads /app/.cache && chown -R app:app /app/uploads /app/.cache
+USER app
+
+CMD ["celery", "-A", "indicdocai.workers.celery_app", "worker", "--loglevel=info", "--concurrency=1"]

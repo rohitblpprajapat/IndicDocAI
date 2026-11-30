@@ -24,6 +24,7 @@ engines:
     scripts: ["hi", "en", "multilingual"]
     precision: "fp16"
     estimated_vram_mb: 2400
+    max_new_tokens: 4096
 
   glm_ocr:
     adapter: glm_ocr
@@ -32,3 +33,4 @@ engines:
     scripts: ["en", "zh", "multilingual"]
     precision: "fp16"
     estimated_vram_mb: 1500
+    max_new_tokens: 4096

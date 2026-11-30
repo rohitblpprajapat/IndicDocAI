@@ -6,6 +6,10 @@ hardware:
   device: cuda
   max_vram_mb: 3800
   sequential_unload: true
+  allow_vram_overcommit: false
+
+ocr:
+  default_engine: "mock"
 
 ingestion:
   target_dpi: 250
@@ -21,8 +25,12 @@ vision:
 
 validation:
   amount_tolerance_inr: 1.0
+  line_tolerance_inr: 1.0
+  sum_tolerance_inr: 1.0
+  sum_tolerance_per_line_inr: 0.5
   min_ocr_confidence_for_auto_approve: 0.85
-  require_gstin_checksum: false
+  min_field_confidence: 0.6
+  require_gstin_checksum: true
 
 dataset:
   primary_id: hyperbots-inc/synthetic-hindi-business-documents

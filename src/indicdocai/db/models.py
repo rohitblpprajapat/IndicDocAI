@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -12,10 +12,32 @@ class Base(DeclarativeBase):
     """Declarative base for IndicDocAI ORM models."""
 
 
+def normalize_gstin(value: str | None) -> str | None:
+    """Upper-case and strip a GSTIN; empty values become ``None``."""
+    if value is None:
+        return None
+    cleaned = value.strip().upper()
+    return cleaned or None
+
+
+def normalize_invoice_number(value: str | None) -> str | None:
+    """Strip an invoice number; empty values become ``None``."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 class DocumentRecord(Base):
     """Persisted document processing job, payload, and review status."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        UniqueConstraint("supplier_gstin", "invoice_number", name="uq_documents_gstin_invoice"),
+        Index("ix_documents_status", "status"),
+        Index("ix_documents_created_at", "created_at"),
+        Index("ix_documents_needs_review", "needs_review"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     source_filename: Mapped[str] = mapped_column(String(255), nullable=False)

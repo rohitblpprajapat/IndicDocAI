@@ -41,8 +41,8 @@ def test_document_processing_result_roundtrip() -> None:
         language_tags=["hi", "en"],
         invoice_number="INV-2026-001",
         invoice_date=date(2026, 11, 1),
-        supplier=PartyInfo(name="Test Traders", gstin="27ABCDE1234F1Z5", state_code="27"),
-        buyer=PartyInfo(name="Sample Corp", gstin="27XYZAB5678G1Z2", state_code="27"),
+        supplier=PartyInfo(name="Test Traders", gstin="27ABCDE1234F1Z0", state_code="27"),
+        buyer=PartyInfo(name="Sample Corp", gstin="27XYZAB5678G1ZY", state_code="27"),
         line_items=[
             LineItem(
                 line_number=1,
@@ -93,3 +93,52 @@ def test_document_processing_result_roundtrip() -> None:
     decoded = DocumentProcessingResult.model_validate_json(encoded)
     assert decoded.extracted.invoice_number == "INV-2026-001"
     assert decoded.extracted.tax_breakup.grand_total == Decimal("1416.00")
+
+
+def _clear_hw_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("INDICDOCAI_DEVICE", "INDICDOCAI_MAX_VRAM_MB", "INDICDOCAI_SEQUENTIAL_UNLOAD"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_yaml_hardware_wins_without_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from indicdocai.config import get_settings
+
+    _clear_hw_env(monkeypatch)
+    monkeypatch.chdir(tmp_path)  # no .env file here
+    cfg_file = tmp_path / "cfg.yaml"
+    cfg_file.write_text(
+        "hardware:\n  device: cpu\n  max_vram_mb: 1234\n  sequential_unload: false\n",
+        encoding="utf-8",
+    )
+    get_settings.cache_clear()
+    try:
+        cfg = load_app_config(cfg_file)
+        assert cfg.hardware.device == "cpu"
+        assert cfg.hardware.max_vram_mb == 1234
+        assert cfg.hardware.sequential_unload is False
+
+        monkeypatch.setenv("INDICDOCAI_MAX_VRAM_MB", "2048")
+        get_settings.cache_clear()
+        cfg = load_app_config(cfg_file)
+        assert cfg.hardware.max_vram_mb == 2048
+        assert cfg.hardware.device == "cpu"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_validation_config_defaults() -> None:
+    from indicdocai.config import ValidationConfig
+
+    vc = ValidationConfig()
+    assert vc.require_gstin_checksum is True
+    assert vc.line_tolerance_inr == 1.0
+    assert vc.sum_tolerance_per_line_inr == 0.5
+    assert vc.min_field_confidence == 0.6
+    base = load_app_config(Path("configs/base.yaml"))
+    assert base.validation.require_gstin_checksum is True
+
+
+def test_ocr_and_overcommit_config() -> None:
+    cfg = load_app_config(Path("configs/base.yaml"))
+    assert cfg.ocr.default_engine == "mock"
+    assert cfg.hardware.allow_vram_overcommit is False

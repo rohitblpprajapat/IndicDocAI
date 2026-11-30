@@ -60,8 +60,8 @@ def test_valid_gst_invoice_auto_approves() -> None:
         document_type=DocumentType.TAX_INVOICE,
         invoice_number="INV-2026-100",
         invoice_date=date(2026, 11, 10),
-        supplier=PartyInfo(name="Alpha Traders", gstin="27ABCDE1234F1Z5", state_code="27"),
-        buyer=PartyInfo(name="Beta Corp", gstin="27XYZAB5678G1Z2", state_code="27"),
+        supplier=PartyInfo(name="Alpha Traders", gstin="27ABCDE1234F1Z0", state_code="27"),
+        buyer=PartyInfo(name="Beta Corp", gstin="27XYZAB5678G1ZY", state_code="27"),
         line_items=[
             LineItem(
                 line_number=1,
@@ -95,14 +95,14 @@ def test_valid_gst_invoice_auto_approves() -> None:
 
 def test_arithmetic_tax_conflict_and_duplicate_flag_review() -> None:
     checker = InMemoryDuplicateChecker()
-    assert checker.is_duplicate("27ABCDE1234F1Z5", "INV-99", document_id="doc-a") is False
+    assert checker.is_duplicate("27ABCDE1234F1Z0", "INV-99", document_id="doc-a") is False
 
     doc = ExtractedDocument(
         document_type=DocumentType.TAX_INVOICE,
         invoice_number="INV-99",
         invoice_date=date(2026, 11, 10),
-        supplier=PartyInfo(gstin="27ABCDE1234F1Z5", state_code="27"),
-        buyer=PartyInfo(gstin="27XYZAB5678G1Z2", state_code="27"),
+        supplier=PartyInfo(gstin="27ABCDE1234F1Z0", state_code="27"),
+        buyer=PartyInfo(gstin="27XYZAB5678G1ZY", state_code="27"),
         line_items=[
             LineItem(
                 line_number=1,
@@ -149,7 +149,7 @@ def test_end_to_end_document_pipeline_with_mock_ocr() -> None:
     canned = (
         "Alpha Traders\n"
         "TAX INVOICE\n"
-        "GSTIN: 27ABCDE1234F1Z5\n"
+        "GSTIN: 27ABCDE1234F1Z0\n"
         "Invoice No: INV-2026-501\n"
         "Invoice Date: 15/11/2026\n"
         "Subtotal: 1000.00\n"

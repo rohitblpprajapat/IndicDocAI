@@ -26,23 +26,44 @@ from indicdocai.validation.rules import DuplicateChecker, validate_extracted_doc
 from indicdocai.vision.quality import assess_quality, preprocess_page
 
 
+def _default_engine_key(config: AppConfig) -> str:
+    """Return the configured default OCR engine key or raise ``ValueError``."""
+    ocr_cfg = getattr(config, "ocr", None)
+    for attr in ("default_engine", "default_engine_key", "engine"):
+        value = (
+            ocr_cfg.get(attr) if isinstance(ocr_cfg, dict) else getattr(ocr_cfg, attr, None)
+        )
+        if isinstance(value, str) and value:
+            return value
+    raise ValueError(
+        "No OCR engine configured: pass engine_key=... (e.g. 'ppocr_devanagari' or 'mock') "
+        "or set ocr.default_engine in configs/base.yaml."
+    )
+
+
 class DocumentPipeline:
     """Runs ingestion, quality, OCR, layout, extraction, and validation."""
 
     def __init__(
         self,
         ocr_adapter: OCRAdapter | None = None,
-        engine_key: str = "mock",
+        engine_key: str | None = None,
         layout_detector: LayoutDetector | None = None,
         duplicate_checker: DuplicateChecker | None = None,
         config: AppConfig | None = None,
     ) -> None:
         self.config = config or load_app_config()
         self._owns_adapter = ocr_adapter is None
-        self.ocr_adapter = ocr_adapter or create_ocr_adapter(
-            engine_key=engine_key,
-            device=self.config.hardware.device,
-        )
+        if ocr_adapter is None:
+            ocr_adapter = create_ocr_adapter(
+                engine_key=engine_key or _default_engine_key(self.config),
+                device=self.config.hardware.device,
+                max_vram_mb=self.config.hardware.max_vram_mb,
+                allow_vram_overcommit=bool(
+                    getattr(self.config.hardware, "allow_vram_overcommit", False)
+                ),
+            )
+        self.ocr_adapter = ocr_adapter
         self.layout_detector = layout_detector or HeuristicLayoutDetector()
         self.duplicate_checker = duplicate_checker
 

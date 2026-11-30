@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import gc
 import importlib
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -20,6 +23,7 @@ def _get_torch() -> object | None:
     try:
         return importlib.import_module("torch")
     except ImportError:
+        logger.debug("torch not installed; skipping torch GPU handling")
         return None
 
 
@@ -54,4 +58,4 @@ def release_gpu_memory() -> None:
         if cuda_mod is not None and hasattr(cuda_mod, "empty_cache"):
             cuda_mod.empty_cache()
     except ImportError:
-        pass
+        logger.debug("paddle not installed; skipping paddle GPU cache release")

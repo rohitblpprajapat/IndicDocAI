@@ -17,6 +17,13 @@ class HardwareConfig(BaseModel):
     device: str = "cuda"
     max_vram_mb: int = 3800
     sequential_unload: bool = True
+    allow_vram_overcommit: bool = False
+
+
+class OCRConfig(BaseModel):
+    """OCR engine selection."""
+
+    default_engine: str = "mock"
 
 
 class IngestionConfig(BaseModel):
@@ -41,8 +48,12 @@ class ValidationConfig(BaseModel):
     """Deterministic business-rule validation settings."""
 
     amount_tolerance_inr: float = 1.0
+    line_tolerance_inr: float = 1.0
+    sum_tolerance_inr: float = 1.0
+    sum_tolerance_per_line_inr: float = 0.5
     min_ocr_confidence_for_auto_approve: float = 0.85
-    require_gstin_checksum: bool = False
+    min_field_confidence: float = 0.6
+    require_gstin_checksum: bool = True
 
 
 class DatasetConfig(BaseModel):
@@ -57,6 +68,7 @@ class AppConfig(BaseModel):
 
     hardware: HardwareConfig = Field(default_factory=HardwareConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
+    ocr: OCRConfig = Field(default_factory=OCRConfig)
     vision: VisionConfig = Field(default_factory=VisionConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     dataset: DatasetConfig = Field(default_factory=DatasetConfig)
@@ -97,9 +109,11 @@ def load_app_config(config_path: Path | None = None) -> AppConfig:
     target = config_path or settings.config_path
     raw = load_yaml_config(target)
     cfg = AppConfig.model_validate(raw)
-    cfg.hardware.device = settings.device
-    cfg.hardware.max_vram_mb = settings.max_vram_mb
-    cfg.hardware.sequential_unload = settings.sequential_unload
+    # YAML hardware.* wins unless the matching INDICDOCAI_* env var (or .env entry) is set.
+    explicitly_set = settings.model_fields_set
+    for name in ("device", "max_vram_mb", "sequential_unload"):
+        if name in explicitly_set:
+            setattr(cfg.hardware, name, getattr(settings, name))
     return cfg
 
 
