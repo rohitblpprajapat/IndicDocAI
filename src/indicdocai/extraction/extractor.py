@@ -11,6 +11,12 @@ from indicdocai.extraction.normalizers import (
     parse_indian_amount,
     parse_indian_date,
 )
+from indicdocai.extraction.repair import (
+    REPAIR_CONFIDENCE_FACTOR,
+    REPAIRED_KEY_PREFIX,
+    reconcile_tax_amounts,
+    repair_gstin_lines,
+)
 from indicdocai.schemas.document import (
     DocumentType,
     ExtractedDocument,
@@ -46,9 +52,7 @@ _DOC_NO_CUE_RE = re.compile(
     r"\b(?:no|number|num)\b|#|सं\.?|संख्या|क्रमांक|बीजक\s*स|सूचना\s*स|रसीद\s*स", re.IGNORECASE
 )
 _INVOICE_NO_RE = re.compile(_INV_LABEL + r"\s*[:\-.#]?\s*" + _INV_VALUE, re.IGNORECASE)
-_INVOICE_NO_LOOSE_RE = re.compile(
-    _INV_LABEL + r"[^:\n]{0,40}[:\-]\s*" + _INV_VALUE, re.IGNORECASE
-)
+_INVOICE_NO_LOOSE_RE = re.compile(_INV_LABEL + r"[^:\n]{0,40}[:\-]\s*" + _INV_VALUE, re.IGNORECASE)
 _DATE_LINE_RE = re.compile(
     r"(?:invoice\s*date|bill\s*date|receipt\s*date|date|दिनांक|तारीख)[^:\n]{0,40}[:\-]\s*(.+)",
     re.IGNORECASE,
@@ -296,9 +300,7 @@ _AMOUNT_LABELS: dict[str, tuple[str, ...]] = {
     ),
 }
 _BARE_TOTAL_RE = re.compile(r"(?:^|[\s/])(?:कुल|total)(?:\s|:|$)", re.IGNORECASE)
-_LONE_AMOUNT_LABEL_RE = re.compile(
-    r"^\s*(?:amount(?:\s+received)?|राशि)\s*[/:ः\-]", re.IGNORECASE
-)
+_LONE_AMOUNT_LABEL_RE = re.compile(r"^\s*(?:amount(?:\s+received)?|राशि)\s*[/:ः\-]", re.IGNORECASE)
 _WORDS_RE = re.compile(r"words|wds|शब्द", re.IGNORECASE)
 _NOT_GRAND_RE = re.compile(r"sub|taxable|कर योग्य|cgst|sgst|igst|कर\s*:", re.IGNORECASE)
 
@@ -634,7 +636,10 @@ def extract_structured_document(
                 inv_date_line = idx
                 break
 
-    gstins = extract_all_gstins(combined_text)
+    # Repair near-GSTIN tokens on GSTIN-labelled lines (unique checksum-valid reading only).
+    lines, gstin_repairs = repair_gstin_lines(lines)
+    gstin_text = "\n".join(lines) if gstin_repairs else combined_text
+    gstins = extract_all_gstins(gstin_text)
     upper_lines = [normalize_digits(ln).upper() for ln in lines]
     gstin_lines = [
         next((i for i, ln in enumerate(upper_lines) if g in ln), None) for g, _ in gstins
@@ -642,9 +647,7 @@ def extract_structured_document(
     sup_idx, buy_idx = _assign_parties(lines, gstin_lines)
     sup_gstin_line = gstin_lines[sup_idx] if sup_idx is not None else None
     buy_gstin_line = gstin_lines[buy_idx] if buy_idx is not None else None
-    sup_label = next(
-        (i for i, ln in enumerate(lines) if _has_label(ln, _SUPPLIER_LABELS)), None
-    )
+    sup_label = next((i for i, ln in enumerate(lines) if _has_label(ln, _SUPPLIER_LABELS)), None)
     name_line, supplier_name = _find_supplier_name(lines, sup_label, sup_gstin_line)
 
     phones = _PHONE_RE.findall(normalize_digits(combined_text))
@@ -695,6 +698,13 @@ def extract_structured_document(
                     amounts["grand_total"], amount_lines["grand_total"] = val, i + val_idx
                     break
 
+    repaired_amounts: set[str] = set()
+    fixes = reconcile_tax_amounts(amounts)
+    if fixes:
+        for key, val in fixes.items():
+            amounts[key] = val
+            repaired_amounts.add(key)
+
     for key, val in amounts.items():
         if key != "round_off" and val is not None and val < 0:
             amounts[key] = -val  # schema requires non-negative; sign lives in the doc type
@@ -712,6 +722,17 @@ def extract_structured_document(
         field_confidences[f"tax_breakup.{key}"] = (
             conf_of(amount_lines[key]) if amounts[key] is not None else 0.0
         )
+
+    repaired_fields = [f"tax_breakup.{k}" for k in sorted(repaired_amounts)]
+    if sup_gstin_line is not None and sup_gstin_line in gstin_repairs and supplier.gstin:
+        repaired_fields.append("supplier.gstin")
+    if buy_gstin_line is not None and buy_gstin_line in gstin_repairs and buyer.gstin:
+        repaired_fields.append("buyer.gstin")
+    for name in repaired_fields:
+        field_confidences[name] = round(
+            field_confidences.get(name, 0.0) * REPAIR_CONFIDENCE_FACTOR, 4
+        )
+        field_confidences[f"{REPAIRED_KEY_PREFIX}{name}"] = 1.0
 
     return ExtractedDocument(
         document_type=doc_type,

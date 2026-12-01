@@ -37,7 +37,7 @@ from indicdocai.layout.table_reconstructor import reconstruct_tables
 from indicdocai.ocr.registry import create_ocr_adapter
 from indicdocai.schemas.document import DocumentType, OCRPageResult, ReviewSeverity
 from indicdocai.validation.rules import validate_extracted_document
-from indicdocai.vision.quality import assess_quality, preprocess_page
+from indicdocai.vision.quality import assess_quality, preprocess_page_views
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 LOGGER = logging.getLogger("e2e_benchmark")
@@ -46,9 +46,26 @@ _DOC_TYPE_MAP: dict[str, DocumentType] = {t.value: t for t in DocumentType}
 DEFAULT_OCR_CACHE = Path(".cache/ocr")
 
 
-def _ocr_cache_path(cache_dir: Path, engine: str, sample_id: str, preprocess: bool) -> Path:
+# Preprocessing steps that existed when the OCR cache was introduced. Pages whose
+# applied steps are all in this set keep the legacy cache key, so old caches stay valid.
+_LEGACY_STEPS = frozenset({"perspective_correct", "deskew", "clahe_contrast", "bilateral_denoise"})
+
+
+def preprocess_variant(applied: list[str] | None) -> str:
+    """Cache-key suffix for the preprocessing actually applied ('' for legacy steps)."""
+    extra = [s for s in (applied or []) if s not in _LEGACY_STEPS]
+    return "+".join(extra)
+
+
+def _ocr_cache_path(
+    cache_dir: Path, engine: str, sample_id: str, preprocess: bool, variant: str = ""
+) -> Path:
     safe_id = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sample_id)
-    return cache_dir / engine / f"{safe_id}{'' if preprocess else '.raw'}.json"
+    suffix = "" if preprocess else ".raw"
+    if preprocess and variant:
+        safe_var = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in variant)
+        suffix = f".{safe_var}"
+    return cache_dir / engine / f"{safe_id}{suffix}.json"
 
 
 def load_cached_ocr(path: Path) -> OCRPageResult | None:
@@ -186,9 +203,7 @@ def aggregate_e2e(records: list[E2EEvalRecord]) -> dict[str, Any]:
             buckets: dict[str, list[E2EEvalRecord]] = defaultdict(list)
             for rec in eng_records:
                 buckets[str(getattr(rec, dim))].append(rec)
-            stratified[dim] = {
-                k: _summarize_e2e_group(v) for k, v in sorted(buckets.items())
-            }
+            stratified[dim] = {k: _summarize_e2e_group(v) for k, v in sorted(buckets.items())}
         summary["engines"][engine] = {
             "model_version": eng_records[0].model_version if eng_records else engine,
             "overall": _summarize_e2e_group(eng_records),
@@ -331,9 +346,11 @@ def evaluate_rows(
                 )
                 qm = assess_quality(raw_bgr, page_index=0, config=cfg.vision)
                 if preprocess:
-                    proc_bgr, updated_qm = preprocess_page(raw_bgr, metrics=qm, config=cfg.vision)
+                    proc_bgr, layout_bgr, updated_qm = preprocess_page_views(
+                        raw_bgr, metrics=qm, config=cfg.vision
+                    )
                 else:
-                    proc_bgr, updated_qm = raw_bgr, qm
+                    proc_bgr, layout_bgr, updated_qm = raw_bgr, raw_bgr, qm
 
                 ref_text = str(row.get("ocr_text", ""))
                 gt_labels_raw = row.get("labels")
@@ -347,7 +364,13 @@ def evaluate_rows(
 
                 try:
                     cache_path = (
-                        _ocr_cache_path(ocr_cache_dir, engine_key, sample_id, preprocess)
+                        _ocr_cache_path(
+                            ocr_cache_dir,
+                            engine_key,
+                            sample_id,
+                            preprocess,
+                            preprocess_variant(updated_qm.preprocessing_applied),
+                        )
                         if ocr_cache_dir is not None
                         else None
                     )
@@ -360,10 +383,10 @@ def evaluate_rows(
                         if cache_path is not None:
                             save_cached_ocr(cache_path, ocr_res)
                     regions = sort_reading_order(
-                        detector.detect(proc_bgr, ocr_page=ocr_res, page_index=0)
+                        detector.detect(layout_bgr, ocr_page=ocr_res, page_index=0)
                     )
                     tables = reconstruct_tables(
-                        proc_bgr,
+                        layout_bgr,
                         words=ocr_res.words,
                         layout_regions=regions,
                         page_index=0,
@@ -574,6 +597,11 @@ def parse_args() -> argparse.Namespace:
         help="Exclude sample ids found in these results files (builds a disjoint held-out set).",
     )
     parser.add_argument(
+        "--ids",
+        default=None,
+        help="Comma-separated sample ids to evaluate (overrides --limit/--stratified-limit).",
+    )
+    parser.add_argument(
         "--summarize-only",
         type=Path,
         default=None,
@@ -594,7 +622,11 @@ def main() -> None:
     excluded: set[str] = set()
     for path in args.exclude_results:
         excluded.update(r.sample_id for r in _load_checkpoint(path))
-    if args.stratified_limit is not None:
+    if args.ids:
+        wanted = [i.strip() for i in args.ids.split(",") if i.strip()]
+        id_to_idx = {str(sid): i for i, sid in enumerate(ds["id"])}
+        rows = [ds[id_to_idx[sid]] for sid in wanted if sid in id_to_idx]
+    elif args.stratified_limit is not None:
         meta = list(ds.remove_columns(["image"]))
         pool = [i for i, m in enumerate(meta) if str(m.get("id")) not in excluded]
         picked = select_stratified_indices([meta[i] for i in pool], args.stratified_limit)

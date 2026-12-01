@@ -246,19 +246,151 @@ def correct_perspective(image_bgr: np.ndarray) -> tuple[np.ndarray, bool]:
     return warped, True
 
 
+# --------------------------------------------------------------------------- carbon copies
+#
+# Carbon duplicates in the benchmark carry coloured (blue/violet) ink plus a lighter,
+# offset "ghost" impression of every stroke. OCR reads the ghost as doubled characters
+# ("Valuee", "18%%", "20266"). The main impression is consistently darker than the
+# ghost, so after background normalisation a soft darkness cut removes the ghost and
+# renders the main ink black on white.
+
+CARBON_MIN_INK_SATURATION = 30.0
+CARBON_MIN_GHOST_SCORE = 0.05
+CARBON_CUT_LOW = 0.30
+CARBON_CUT_HIGH = 0.50
+# Small carbon pages (long side <= this) are upscaled after ghost removal: thin strokes
+# of ~1240 px wide scans are near the recogniser's resolution limit.
+CARBON_UPSCALE = 1.5
+CARBON_UPSCALE_MAX_SIDE = 2000
+_GHOST_MAX_SHIFT = 8
+
+
+def ink_darkness(image_bgr: np.ndarray, kernel: int = 25) -> np.ndarray:
+    """Per-pixel ink darkness in [0, 1] relative to the local paper background.
+
+    Uses the minimum colour channel (coloured ink is dark in at least one channel),
+    divides by a morphological-closing + median background estimate, and returns
+    ``1 - pixel / background``. Paper texture and uneven illumination become ~0.
+    """
+    if image_bgr.ndim == 3:
+        chan = image_bgr.min(axis=2).astype(np.float32)
+    else:
+        chan = image_bgr.astype(np.float32)
+    k = max(3, kernel | 1)
+    closed = cv2.morphologyEx(
+        chan, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    )
+    background = cv2.medianBlur(np.clip(closed, 0, 255).astype(np.uint8), min(k, 21) | 1)
+    return np.clip(1.0 - chan / np.maximum(background.astype(np.float32), 1.0), 0.0, 1.0)
+
+
+def _shift2d(arr: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """Translate a 2-D array by (dy, dx), filling vacated cells with zeros."""
+    out = np.zeros_like(arr)
+    h, w = arr.shape
+    out[max(0, dy) : h + min(0, dy), max(0, dx) : w + min(0, dx)] = arr[
+        max(0, -dy) : h + min(0, -dy), max(0, -dx) : w + min(0, -dx)
+    ]
+    return out
+
+
+def _working_scale(image_bgr: np.ndarray) -> np.ndarray:
+    if max(image_bgr.shape[:2]) > 1000:
+        return cv2.resize(image_bgr, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    return image_bgr
+
+
+def ink_saturation(image_bgr: np.ndarray) -> float:
+    """Median HSV saturation of clearly inked pixels (black print ~0, carbon ink 50+)."""
+    if image_bgr.ndim != 3:
+        return 0.0
+    small = _working_scale(image_bgr)
+    ink = ink_darkness(small, kernel=13) > 0.25
+    if not ink.any():
+        return 0.0
+    sat = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)[..., 1]
+    return round(float(np.median(sat[ink])), 2)
+
+
+def ghost_offset_score(image_bgr: np.ndarray) -> tuple[float, tuple[int, int] | None]:
+    """Evidence of a lighter offset copy of the text (carbon "ghost" impression).
+
+    Faint ink pixels of a ghost sit at a fixed offset ``d`` from strong ink, but not
+    at ``-d``. Anti-aliased stroke edges are symmetric, so the asymmetry
+    ``|P(faint at x, strong at x-d) - P(faint at x, strong at x+d)|`` (normalised by the
+    faint-pixel count) is ~0.02-0.08 on clean print and 0.08-0.26 on carbon copies.
+    Returns ``(score, best_offset)`` at working (half) resolution.
+    """
+    small = _working_scale(image_bgr)
+    dark = ink_darkness(small, kernel=13)
+    strong = (dark >= 0.35).astype(np.float32)
+    faint = ((dark > 0.08) & (dark < 0.35)).astype(np.float32)
+    n_faint = float(faint.sum()) + 1.0
+    best, best_off = 0.0, None
+    for dy in range(-_GHOST_MAX_SHIFT, _GHOST_MAX_SHIFT + 1):
+        for dx in range(0, _GHOST_MAX_SHIFT + 1):
+            if (dx == 0 and dy <= 0) or (abs(dx) <= 1 and abs(dy) <= 1):
+                continue
+            fwd = float((faint * _shift2d(strong, dy, dx)).sum())
+            back = float((faint * _shift2d(strong, -dy, -dx)).sum())
+            score = abs(fwd - back) / n_faint
+            if score > best:
+                best, best_off = score, (dy, dx)
+    return round(best, 4), best_off
+
+
+def is_carbon_copy(image_bgr: np.ndarray) -> bool:
+    """Coloured ink AND a ghost impression (both required; ghost checked only if coloured)."""
+    if ink_saturation(image_bgr) < CARBON_MIN_INK_SATURATION:
+        return False
+    return ghost_offset_score(image_bgr)[0] >= CARBON_MIN_GHOST_SCORE
+
+
+def enhance_carbon_copy(
+    image_bgr: np.ndarray,
+    cut_low: float = CARBON_CUT_LOW,
+    cut_high: float = CARBON_CUT_HIGH,
+) -> np.ndarray:
+    """Remove the carbon ghost impression and render main ink black on white (BGR)."""
+    dark = ink_darkness(image_bgr)
+    kept = np.clip((dark - cut_low) / max(cut_high - cut_low, 1e-6), 0.0, 1.0)
+    out = (255.0 * (1.0 - kept)).astype(np.uint8)
+    return cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
+
+
 def preprocess_page(
     image_bgr: np.ndarray,
     metrics: QualityMetrics | None = None,
     config: VisionConfig | None = None,
 ) -> tuple[np.ndarray, QualityMetrics]:
-    """Apply conditional perspective correction, deskewing, denoising, and contrast boost."""
+    """Apply conditional perspective correction, deskewing, denoising, and contrast boost.
+
+    Returns the image to send to OCR. See :func:`preprocess_page_views` for the separate
+    layout/table view used on carbon copies.
+    """
+    ocr_view, _, updated = preprocess_page_views(image_bgr, metrics=metrics, config=config)
+    return ocr_view, updated
+
+
+def preprocess_page_views(
+    image_bgr: np.ndarray,
+    metrics: QualityMetrics | None = None,
+    config: VisionConfig | None = None,
+) -> tuple[np.ndarray, np.ndarray, QualityMetrics]:
+    """Return ``(ocr_view, layout_view, metrics)`` in the same pixel geometry.
+
+    For most pages both views are the same image. For carbon copies the OCR view has the
+    ghost removed (which also erases thin, light table rules), so layout and table-rule
+    detection use the geometry-corrected page without ghost removal, resized to match.
+    """
     cfg = config or VisionConfig()
     base_metrics = metrics or assess_quality(image_bgr, config=cfg)
     if not cfg.enable_preprocessing:
-        return image_bgr, base_metrics
+        return image_bgr, image_bgr, base_metrics
 
     result = image_bgr.copy()
     applied: list[str] = []
+    carbon = is_carbon_copy(image_bgr)  # decided on the untouched page colours
 
     result, warped = correct_perspective(result)
     if warped:
@@ -268,6 +400,25 @@ def preprocess_page(
     if 0.5 <= abs(base_metrics.skew_angle_deg) <= cfg.max_skew_deg:
         result = _rotate_image(result, base_metrics.skew_angle_deg)
         applied.append("deskew")
+
+    if carbon:
+        # CLAHE would boost the ghost impression, so it is skipped for the OCR view.
+        layout_view = result
+        if _estimate_contrast_spread(cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)) < 110.0:
+            layout_view = _apply_clahe_lab(result)
+        result = enhance_carbon_copy(result)
+        applied.append("carbon_ghost_removal")
+        if max(result.shape[:2]) <= CARBON_UPSCALE_MAX_SIDE:
+            result = cv2.resize(
+                result, None, fx=CARBON_UPSCALE, fy=CARBON_UPSCALE, interpolation=cv2.INTER_CUBIC
+            )
+            applied.append("carbon_upscale")
+        if layout_view.shape[:2] != result.shape[:2]:
+            layout_view = cv2.resize(
+                layout_view, (result.shape[1], result.shape[0]), interpolation=cv2.INTER_CUBIC
+            )
+        updated = base_metrics.model_copy(update={"preprocessing_applied": applied})
+        return result, layout_view, updated
 
     gray = cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)
     contrast_spread = _estimate_contrast_spread(gray)
@@ -282,4 +433,4 @@ def preprocess_page(
         applied.append("bilateral_denoise")
 
     updated = base_metrics.model_copy(update={"preprocessing_applied": applied})
-    return result, updated
+    return result, result, updated

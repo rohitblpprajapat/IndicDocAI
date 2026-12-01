@@ -4,6 +4,7 @@ Produces:
   docs/assets/pipeline_overview.png       stage diagram of the processing pipeline
   docs/assets/worked_example.png          input | extracted fields | validation + review decision
   docs/assets/worked_example_output.json  the real DocumentProcessingResult behind the panel
+  docs/assets/carbon_preprocessing.png    carbon-copy crop before/after ghost removal
 
 The worked example runs the actual ``DocumentPipeline`` on one sample of the
 ``hyperbots-inc/synthetic-hindi-business-documents`` test split (CC BY 4.0), read from the
@@ -13,6 +14,7 @@ Usage:
   python scripts/make_readme_assets.py                       # PP-OCR Devanagari on CPU
   python scripts/make_readme_assets.py --engine mock         # any engine key
   python scripts/make_readme_assets.py --reuse-output        # re-render from saved JSON
+  python scripts/make_readme_assets.py --carbon-only         # only the carbon before/after image
 """
 
 from __future__ import annotations
@@ -368,14 +370,59 @@ def make_worked_example(image: Image.Image, out: dict[str, Any], meta: dict[str,
     save_png(img, ASSETS / "worked_example.png")
 
 
+# ---------------------------------------------------------------------------
+# 3. Carbon-copy preprocessing before/after
+# ---------------------------------------------------------------------------
+
+
+def make_carbon_preprocessing(sample_id: str = "hi-0113") -> None:
+    """Crop of a carbon-duplicate page before and after ``preprocess_page``.
+
+    ``hi-0113`` is in the carbon TUNING set (odd ids hi-0101..hi-0115), never the held-out set.
+    """
+    import numpy as np
+
+    from indicdocai.ingestion.loader import pil_to_bgr
+    from indicdocai.vision.quality import preprocess_page
+
+    image, meta = load_sample(sample_id)
+    bgr = pil_to_bgr(image)
+    proc, qm = preprocess_page(bgr)
+    h, w = bgr.shape[:2]
+    box = (int(0.04 * w), int(0.08 * h), int(0.80 * w), int(0.21 * h))  # letterhead + invoice no.
+    crops = []
+    for arr in (bgr, proc):
+        rgb = arr[box[1] : box[3], box[0] : box[2], ::-1]
+        crops.append(Image.fromarray(np.ascontiguousarray(rgb)))
+    cw, ch = crops[0].size
+    pad, head = 24, 44
+    img = Image.new("RGB", (cw + 2 * pad, 2 * (ch + head) + 3 * pad), BG)
+    d = ImageDraw.Draw(img)
+    labels = (
+        f"Before: {meta['id']} ({meta['doc_type']}, {meta['copy_condition']}) as scanned",
+        "After: preprocess_page -> " + ", ".join(qm.preprocessing_applied),
+    )
+    y = pad
+    for label, crop in zip(labels, crops, strict=True):
+        d.text((pad, y), label, font=font("sans", 20), fill=INK)
+        img.paste(crop, (pad, y + head - 8))
+        d.rectangle((pad, y + head - 8, pad + cw, y + head - 8 + ch), outline=LINE, width=1)
+        y += ch + head + pad
+    save_png(img, ASSETS / "carbon_preprocessing.png")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", default="ppocr_devanagari")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--sample-id", default="hi-0001")
     ap.add_argument("--reuse-output", action="store_true", help="Re-render from the saved JSON.")
+    ap.add_argument("--carbon-only", action="store_true", help="Only render carbon_preprocessing.png.")
     args = ap.parse_args()
 
+    make_carbon_preprocessing()
+    if args.carbon_only:
+        return
     make_pipeline_overview()
     image, meta = load_sample(args.sample_id)
     out_path = ASSETS / "worked_example_output.json"

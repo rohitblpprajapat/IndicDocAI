@@ -136,3 +136,16 @@ def test_summarize_only_counts_real_failures(tmp_path: Path) -> None:
     assert ov["count"] == 2
     assert ov["failed_count"] == 1
     assert ov["mean_cer"] == 0.2
+
+
+def test_ocr_cache_key_includes_new_preprocessing_variant(tmp_path: Path) -> None:
+    from scripts.run_e2e_benchmark import _ocr_cache_path, preprocess_variant
+
+    assert preprocess_variant(["deskew", "clahe_contrast"]) == ""
+    assert preprocess_variant(["clahe_contrast", "carbon_ghost_removal"]) == "carbon_ghost_removal"
+    legacy = _ocr_cache_path(tmp_path, "eng", "hi-1", True, preprocess_variant(["deskew"]))
+    carbon = _ocr_cache_path(tmp_path, "eng", "hi-1", True, "carbon_ghost_removal")
+    raw = _ocr_cache_path(tmp_path, "eng", "hi-1", False, "carbon_ghost_removal")
+    assert legacy.name == "hi-1.json"
+    assert carbon.name == "hi-1.carbon_ghost_removal.json"
+    assert raw.name == "hi-1.raw.json"

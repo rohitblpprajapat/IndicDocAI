@@ -121,6 +121,39 @@ Caveats:
 - 15 documents per set is small. Treat these numbers as directional.
 - The earlier run with `ppocr_en` (CER 0.608) and the VLM engines (PaddleOCR-VL, GLM-OCR; not benchmarked, too slow on CPU) are not re-run here.
 
+
+### Carbon copies (2026-12-01)
+
+Carbon duplicates were the weakest slice: every word has a lighter, offset "ghost" impression, which OCR reads as doubled characters (`Valuee`, `18%%`, `25/07/20266`). Three changes target this:
+
+1. **Carbon detector** (`vision/quality.py`): coloured ink (median HSV saturation of ink >= 30) **and** a ghost signal. The ghost signal is the asymmetry between faint ink at offset +d and at -d from strong ink. Anti-aliased edges are symmetric, a ghost is not. It flags exactly the 15/15 carbon pages and 0/115 clean or photocopy pages in the test split.
+2. **Ghost removal for OCR**: background-normalised ink darkness (min colour channel divided by a closing + median background), soft cut at 0.30 to 0.50, black on white. Small pages are then upscaled 1.5x. CLAHE is skipped on these pages because it boosts the ghost. Layout and table-rule detection still use the un-enhanced page, because ghost removal also erases thin table rules.
+3. **Post-OCR repair** (`extraction/repair.py`): GSTIN tokens are repaired using OCR confusions (O/0, I/1, S/5, B/8, Z/2, G/6, ...) restricted by the per-position format, the state-code table and the checksum, allowing up to one extra character. A repair is accepted only if exactly one candidate has the minimum edit count. Tax amounts are repaired only when exactly one alternative reading makes taxable + CGST + SGST/IGST + cess + round-off = grand total and CGST = SGST. Repaired fields get `FIELD_REPAIRED` and lower confidence.
+
+The 15 carbon pages were split by id: odd ids form the **tuning** set (8 docs, includes tax invoice `hi-0113`), even ids the **held-out** set (7 docs, includes tax invoice `hi-0106`). The held-out set was scored once at the end. These 15 are every carbon page in the split, and the earlier extraction work had already looked at 14 of them, so "held-out" only means held out from this round.
+
+| Set | Run | CER | Field F1 | doc no. | date | seller name | seller GSTIN | grand total | TEDS | Review rate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Carbon tuning (8) | before | 0.246 | 0.360 | 0.00 | 0.50 | 0.42 | 0.25 | 0.00 | 0.146 | 100 % |
+| Carbon tuning (8) | **after** | **0.082** | **0.823** | 0.60 | 1.00 | 0.83 | 1.00 | 1.00 | 0.278 | 88 % |
+| Carbon held-out (7) | before | 0.186 | 0.560 | 0.50 | 0.60 | 0.29 | 0.75 | 0.50 | 0.044 | 71 % |
+| Carbon held-out (7) | **after** | **0.084** | **0.743** | 0.67 | 0.80 | 0.25 | 0.50 | 1.00 | 0.567 | 43 % |
+| Clean held-out (15, `e2e_heldout_v2`) | before → after | 0.036 → 0.031 | 0.864 → 0.898 | 0.77 → 0.77 | 0.89 → 0.89 | 0.64 → 0.76 | 0.88 → 1.00 | 1.00 → 1.00 | 0.460 → 0.460 | 40 % → 40 % |
+
+![Carbon-copy preprocessing before/after (tuning-set page hi-0113)](docs/assets/carbon_preprocessing.png)
+
+Notes:
+
+- **Clean pages are not affected by the image changes.** On the clean held-out set the detector does not fire, so OCR output is identical. Only two documents changed. `hi-0005` (clean) gained its seller GSTIN and name because GSTIN repair fixed `23USMCD326712ZX`. `hi-0115` (the one carbon page in that set, and also a tuning page) improved through the new preprocessing.
+- **Tax invoices**: tuning `hi-0113` went from 0.13 to 1.00. Held-out `hi-0106` went from 0.00 to 0.40: date and grand total are now right, but its CER is still 0.28 and its GSTIN and seller name are unreadable.
+- **Held-out regressions**: seller GSTIN dropped from 0.75 to 0.50 and seller name from 0.29 to 0.25. Both come from `hi-0110`, which lost GSTIN, name and date even though its CER halved. Ghost removal is not a free win for every field.
+- **Review rate on the tuning set is still high (88 %)**. Tables are now reconstructed, so arithmetic checks run and flag OCR'd line amounts.
+- **CPU cost**: carbon pages take ~33-40 s OCR P50 instead of ~19 s, because the page is upscaled 1.5x. Detection plus enhancement adds about 1 to 2 s on carbon pages and about 0.1 s on others.
+- **Tried and dropped**: ghost removal *after* CLAHE (tuning CER 0.167; it keeps ghost residue). Soft cuts of 0.25-0.45 and 0.35-0.55 (CER 0.084 and 0.107, versus 0.078 for 0.30-0.50). Deghosting by subtracting an autocorrelation-estimated offset (the estimate locked onto stroke width). Re-adding table rules by morphology (it added false strokes). Two-pass OCR, original plus enhanced with a per-field pick: +1 correct date on the tuning set for twice the OCR time.
+- With 8 and 7 documents, one field on one document moves a per-field mean by 0.1 to 0.25. Treat these as directional.
+
+Reports: [`e2e_carbon_tuning`](docs/reports/e2e_carbon_tuning/e2e_report.md) (baseline in `baseline/`), [`e2e_carbon_heldout`](docs/reports/e2e_carbon_heldout/e2e_report.md) (baseline in `baseline/`), [`e2e_heldout_v2`](docs/reports/e2e_heldout_v2/e2e_report.md). Reproduce with `--ids` (e.g. `--ids hi-0101,hi-0103,...`).
+
 ## Validation rules
 
 All rules are in `src/indicdocai/validation/rules.py`. Any **error** forces review. **Warnings** are reported but do not force review by themselves.
@@ -137,6 +170,7 @@ All rules are in `src/indicdocai/validation/rules.py`. Any **error** forces revi
 | `INVALID_GSTIN_FORMAT` | error (supplier) / warning (buyer) | GSTIN fails the 15-character pattern |
 | `INVALID_GSTIN_STATE_CODE` | error / warning | Unknown state code in the first two digits |
 | `INVALID_GSTIN_CHECKSUM` | error / warning | Checksum character mismatch (when `require_gstin_checksum`) |
+| `FIELD_REPAIRED` | warning | A GSTIN or tax amount was corrected by post-OCR repair (unique checksum-valid GSTIN reading, or unique arithmetic-consistent amount reading); its confidence is lowered by 20 % |
 | `GST_RATE_INVALID` | error | Line tax rate outside 0–100 % |
 | `GST_RATE_UNUSUAL` | warning | Line tax rate is not a standard GST slab |
 | `LINE_ITEM_ARITHMETIC_MISMATCH` | error | qty × unit price ≠ taxable amount (± line tolerance) |

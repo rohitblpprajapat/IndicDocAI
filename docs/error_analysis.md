@@ -9,6 +9,29 @@
 
 ---
 
+## 0a. Update (2026-12-01): carbon copies
+
+**Root cause.** Carbon pages (`copy_condition=carbon_duplicate`) are printed in blue/violet ink, with a lighter "ghost" copy of every stroke offset by 4 to 14 px (dataset `ghost_opacity` 0.35 to 0.42). PP-OCR reads main stroke plus ghost as doubled glyphs (`Valuee`, `18%%`, `25/07/20266`, `GSTINN`) or as garbage. The original pipeline then applied CLAHE, which raised the ghost's contrast further.
+
+**Fix.** A carbon detector requires coloured ink *and* an asymmetric offset-ghost signal. On carbon pages, ink darkness is normalised against the background, cut softly at 0.30 to 0.50 to drop the ghost, and the page is upscaled 1.5x. CLAHE is skipped, and layout and table rules are read from the un-enhanced page. After that, GSTIN and amount repair run, constrained by checksum and arithmetic, and each repaired field is flagged `FIELD_REPAIRED`. Details and the full table are in the README "Carbon copies" section.
+
+| Set | CER before → after | Field F1 before → after | Review rate |
+|---|---|---|---|
+| Carbon tuning (8, odd ids) | 0.246 → 0.082 | 0.360 → 0.823 | 100 % → 88 % |
+| Carbon held-out (7, even ids) | 0.186 → 0.084 | 0.560 → 0.743 | 71 % → 43 % |
+| Clean held-out 15 (`e2e_heldout_v2`) | 0.036 → 0.031 | 0.864 → 0.898 | 40 % → 40 % |
+
+Carbon CER is now about 2.5x the clean CER, down from about 6x on these sets. (The 14.8x quoted in section 2.1 was measured against the single clean document in the original sample.)
+
+Remaining weaknesses:
+
+- The held-out tax invoice `hi-0106` still has CER 0.28, and its GSTIN and seller name are unreadable.
+- `hi-0110` lost seller GSTIN, name and date after enhancement although its CER halved. Seller GSTIN and seller name on the held-out set are lower than before (0.75 → 0.50, 0.29 → 0.25).
+- Seller names still carry Devanagari matra errors (token F1 counts these as wrong).
+- Packing lists and credit notes still pick the wrong document number in some cases. That is a labelling issue, not an image issue.
+- OCR on carbon pages takes ~1.7x longer, because of the 1.5x upscale.
+- All 15 carbon pages in the split were already seen during earlier extraction work, and the sets are tiny. A larger carbon set is needed for a firm number.
+
 ## 0. Update (2026-11-30): extraction fixes, re-scored on the same OCR output
 
 Sections 1 to 6 below describe the original run. Since then, `extraction/extractor.py` was changed and re-scored on cached `ppocr_devanagari` CPU OCR output, so CER and TEDS are unchanged.

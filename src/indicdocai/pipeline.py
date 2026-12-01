@@ -23,16 +23,14 @@ from indicdocai.schemas.document import (
     ReconstructedTable,
 )
 from indicdocai.validation.rules import DuplicateChecker, validate_extracted_document
-from indicdocai.vision.quality import assess_quality, preprocess_page
+from indicdocai.vision.quality import assess_quality, preprocess_page_views
 
 
 def _default_engine_key(config: AppConfig) -> str:
     """Return the configured default OCR engine key or raise ``ValueError``."""
     ocr_cfg = getattr(config, "ocr", None)
     for attr in ("default_engine", "default_engine_key", "engine"):
-        value = (
-            ocr_cfg.get(attr) if isinstance(ocr_cfg, dict) else getattr(ocr_cfg, attr, None)
-        )
+        value = ocr_cfg.get(attr) if isinstance(ocr_cfg, dict) else getattr(ocr_cfg, attr, None)
         if isinstance(value, str) and value:
             return value
     raise ValueError(
@@ -76,9 +74,7 @@ class DocumentPipeline:
     ) -> DocumentProcessingResult:
         """Process a PDF or raster image into a validated ``DocumentProcessingResult``."""
         doc_id = document_id or str(uuid.uuid4())
-        resolved_name = (
-            filename or (source.name if isinstance(source, Path) else "document.png")
-        )
+        resolved_name = filename or (source.name if isinstance(source, Path) else "document.png")
         pages = load_document(source, filename=resolved_name, config=self.config.ingestion)
 
         quality_list: list[QualityMetrics] = []
@@ -94,7 +90,7 @@ class DocumentPipeline:
                     page_index=page.page_index,
                     config=self.config.vision,
                 )
-                processed_bgr, updated_qm = preprocess_page(
+                processed_bgr, layout_bgr, updated_qm = preprocess_page_views(
                     page.image_bgr,
                     metrics=qm,
                     config=self.config.vision,
@@ -108,7 +104,7 @@ class DocumentPipeline:
                 ocr_pages.append(ocr_res)
 
                 raw_regions = self.layout_detector.detect(
-                    processed_bgr,
+                    layout_bgr,
                     ocr_page=ocr_res,
                     page_index=page.page_index,
                 )
@@ -116,7 +112,7 @@ class DocumentPipeline:
                 all_regions.extend(ordered_regions)
 
                 tables = reconstruct_tables(
-                    processed_bgr,
+                    layout_bgr,
                     words=ocr_res.words,
                     layout_regions=ordered_regions,
                     page_index=page.page_index,

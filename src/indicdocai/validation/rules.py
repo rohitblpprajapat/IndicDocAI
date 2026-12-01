@@ -28,6 +28,9 @@ STANDARD_GST_RATES: frozenset[Decimal] = frozenset(
     for r in ("0", "0.1", "0.25", "1", "1.5", "3", "5", "6", "7.5", "12", "18", "28", "40")
 )
 _ZERO = Decimal("0")
+# Marker keys written into ``field_confidences`` by ``extraction.repair`` (kept literal
+# here to avoid an import cycle between validation and extraction).
+REPAIRED_KEY_PREFIX = "_repaired."
 _REQUIRED_FIELDS = ("supplier.gstin", "invoice_number", "invoice_date", "tax_breakup.grand_total")
 
 
@@ -431,6 +434,20 @@ def validate_extracted_document(
                 err,
             )
         )
+
+    # 6b. Fields changed by post-OCR repair (GSTIN checksum / amount reconciliation)
+    for key in sorted(doc.field_confidences):
+        if key.startswith(REPAIRED_KEY_PREFIX):
+            field = key[len(REPAIRED_KEY_PREFIX) :]
+            issues.append(
+                _issue(
+                    "FIELD_REPAIRED",
+                    f"Field '{field}' was corrected from an unreadable OCR value by a "
+                    "format/checksum/arithmetic-constrained repair; please verify.",
+                    field,
+                    warn,
+                )
+            )
 
     # 7. Quality & OCR confidence flags
     for qm in quality_metrics:
