@@ -1138,7 +1138,7 @@
         }
       ],
       "mean_confidence": 0.9672,
-      "latency_ms": 30467.21,
+      "latency_ms": 30802.22,
       "peak_vram_mb": null
     }
   ],
@@ -2006,18 +2006,18 @@
     "invoice_date": "2026-08-14",
     "currency": "INR",
     "supplier": {
-      "name": "देहरादून - 248015, उत्तराखंड",
+      "name": "विजय ट्रंसपोर्ट कंपनी",
       "gstin": "05EPKFC4032C4Z0",
       "state_code": "05",
       "address": null,
       "phone": "+91 70265 02242"
     },
     "buyer": {
-      "name": null,
+      "name": "महालक्षमी राइस मिल",
       "gstin": "05RAFFF3201G8ZF",
       "state_code": "05",
       "address": null,
-      "phone": "8627354834"
+      "phone": null
     },
     "line_items": [
       {
@@ -2026,9 +2026,9 @@
         "hsn_sac": "8544",
         "quantity": "20",
         "unit": "कॉइल",
-        "unit_price": "51980.00",
+        "unit_price": "2599.00",
         "tax_rate_pct": "18",
-        "taxable_amount": null,
+        "taxable_amount": "51980.00",
         "line_total": null,
         "confidence": 0.9679
       },
@@ -2038,9 +2038,9 @@
         "hsn_sac": "3004",
         "quantity": "24",
         "unit": "डिब्बा",
-        "unit_price": "2790.24",
+        "unit_price": "116.26",
         "tax_rate_pct": "5",
-        "taxable_amount": null,
+        "taxable_amount": "2790.24",
         "line_total": null,
         "confidence": 0.9748
       },
@@ -2050,9 +2050,9 @@
         "hsn_sac": "9401",
         "quantity": "91",
         "unit": "नग",
-        "unit_price": "59140.90",
+        "unit_price": "649.90",
         "tax_rate_pct": "18",
-        "taxable_amount": null,
+        "taxable_amount": "59140.90",
         "line_total": null,
         "confidence": 0.9666
       },
@@ -2062,9 +2062,9 @@
         "hsn_sac": "3402",
         "quantity": "15",
         "unit": "पैकेट",
-        "unit_price": "1572.60",
+        "unit_price": "104.84",
         "tax_rate_pct": "18",
-        "taxable_amount": null,
+        "taxable_amount": "1572.60",
         "line_total": null,
         "confidence": 0.9717
       },
@@ -2076,7 +2076,7 @@
         "unit": "बैग",
         "unit_price": "515.11",
         "tax_rate_pct": "5",
-        "taxable_amount": null,
+        "taxable_amount": "515.11",
         "line_total": null,
         "confidence": 0.9629
       },
@@ -2086,59 +2086,47 @@
         "hsn_sac": "8413",
         "quantity": "10",
         "unit": "नग",
-        "unit_price": "68928.20",
+        "unit_price": "6892.82",
         "tax_rate_pct": "18",
-        "taxable_amount": null,
+        "taxable_amount": "68928.20",
         "line_total": null,
         "confidence": 0.9913
       }
     ],
     "tax_breakup": {
-      "subtotal": null,
-      "cgst": null,
-      "sgst": null,
+      "subtotal": "184927.05",
+      "cgst": "16428.59",
+      "sgst": "16428.58",
       "igst": null,
       "cess": null,
-      "round_off": null,
-      "grand_total": null
+      "round_off": "-0.22",
+      "grand_total": "217784.00"
     },
     "field_confidences": {
       "invoice_number": 0.9244,
       "invoice_date": 0.9194,
-      "supplier.name": 0.9289,
+      "supplier.name": 0.9162,
       "supplier.gstin": 0.9798,
+      "buyer.name": 0.9718,
       "buyer.gstin": 0.9789,
-      "tax_breakup.subtotal": 0.0,
-      "tax_breakup.cgst": 0.0,
-      "tax_breakup.sgst": 0.0,
+      "tax_breakup.subtotal": 0.96,
+      "tax_breakup.cgst": 0.9986,
+      "tax_breakup.sgst": 0.9994,
       "tax_breakup.igst": 0.0,
       "tax_breakup.cess": 0.0,
-      "tax_breakup.round_off": 0.0,
-      "tax_breakup.grand_total": 0.0
+      "tax_breakup.round_off": 0.9736,
+      "tax_breakup.grand_total": 0.9564
     }
   },
-  "validation_issues": [
-    {
-      "code": "MISSING_GRAND_TOTAL",
-      "message": "Grand total amount is missing.",
-      "field_path": "tax_breakup.grand_total",
-      "severity": "error"
-    }
-  ],
-  "review_flags": [
-    {
-      "reason": "[MISSING_GRAND_TOTAL] Grand total amount is missing.",
-      "severity": "error",
-      "field_path": "tax_breakup.grand_total"
-    }
-  ],
-  "overall_confidence": 0.7172,
-  "needs_review": true,
+  "validation_issues": [],
+  "review_flags": [],
+  "overall_confidence": 0.9672,
+  "needs_review": false,
   "_example_meta": {
     "engine_key": "ppocr_devanagari",
     "engine_model_version": "devanagari_PP-OCRv5_mobile_rec",
     "device": "cpu",
-    "wall_time_s": 42.02,
+    "wall_time_s": 38.62,
     "dataset_id": "hyperbots-inc/synthetic-hindi-business-documents",
     "sample_id": "hi-0001",
     "generated_by": "scripts/make_readme_assets.py"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from decimal import Decimal
 from typing import Any
 
 from indicdocai.evaluation.metrics import normalize_ocr_text
@@ -71,6 +72,10 @@ def _token_f1(pred_val: str, gt_val: str) -> float:
     return round(2 * precision * recall / (precision + recall), 4)
 
 
+def _fmt_amount(value: Decimal) -> str:
+    return format(value.normalize(), "f")
+
+
 def _first_present(gt_labels: dict[str, Any], keys: tuple[str, ...]) -> Any:
     for key in keys:
         val = gt_labels.get(key)
@@ -79,11 +84,10 @@ def _first_present(gt_labels: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
-def compute_extraction_metrics(
-    pred: ExtractedDocument,
-    gt_labels: dict[str, Any],
-) -> dict[str, float]:
-    """Compute field-level Exact Match and Token F1 against dataset ``labels`` JSON."""
+def _field_comparisons(
+    pred: ExtractedDocument, gt_labels: dict[str, Any]
+) -> list[tuple[str, str | None, str | None]]:
+    """(field_name, predicted, ground_truth) for every scored field."""
     gt_doc_no = _first_present(
         gt_labels,
         (
@@ -106,24 +110,49 @@ def compute_extraction_metrics(
         gt_labels, ("grand_total", "total_amount", "amount", "amount_paid")
     )
 
-    comparisons: list[tuple[str | None, str | None]] = [
-        (pred.invoice_number, str(gt_doc_no) if gt_doc_no is not None else None),
+    comparisons: list[tuple[str, str | None, str | None]] = [
+        ("doc_number", pred.invoice_number, str(gt_doc_no) if gt_doc_no is not None else None),
         (
+            "date",
             pred.invoice_date.isoformat() if pred.invoice_date else None,
             str(gt_date) if gt_date is not None else None,
         ),
-        (pred.supplier.name, str(gt_seller) if gt_seller is not None else None),
-        (pred.supplier.gstin, str(gt_gstin) if gt_gstin is not None else None),
+        ("seller_name", pred.supplier.name, str(gt_seller) if gt_seller is not None else None),
+        ("seller_gstin", pred.supplier.gstin, str(gt_gstin) if gt_gstin is not None else None),
     ]
 
     if gt_total is not None:
         gt_dec = parse_indian_amount(str(gt_total))
         pred_dec = pred.tax_breakup.grand_total
+        # Compare amounts by value: "144755.00" and "144755" are the same amount.
         comparisons.append(
-            (str(pred_dec) if pred_dec is not None else None, str(gt_dec) if gt_dec else None)
+            (
+                "grand_total",
+                _fmt_amount(pred_dec) if pred_dec is not None else None,
+                _fmt_amount(gt_dec) if gt_dec else None,
+            )
         )
+    return comparisons
 
-    evaluated = [(p or "", str(g)) for p, g in comparisons if g is not None]
+
+def compute_field_breakdown(
+    pred: ExtractedDocument, gt_labels: dict[str, Any]
+) -> dict[str, float]:
+    """Per-field token F1 for the same fields ``compute_extraction_metrics`` averages."""
+    return {
+        name: _token_f1(p or "", str(g))
+        for name, p, g in _field_comparisons(pred, gt_labels)
+        if g is not None
+    }
+
+
+def compute_extraction_metrics(
+    pred: ExtractedDocument,
+    gt_labels: dict[str, Any],
+) -> dict[str, float]:
+    """Compute field-level Exact Match and Token F1 against dataset ``labels`` JSON."""
+    comparisons = _field_comparisons(pred, gt_labels)
+    evaluated = [(p or "", str(g)) for _, p, g in comparisons if g is not None]
     if not evaluated:
         return {"field_exact_match": 1.0, "field_token_f1": 1.0}
 

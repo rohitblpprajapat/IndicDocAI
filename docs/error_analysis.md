@@ -9,6 +9,37 @@
 
 ---
 
+## 0. Update (2026-11-30): extraction fixes, re-scored on the same OCR output
+
+Sections 1 to 6 below describe the original run. Since then, `extraction/extractor.py` was changed and re-scored on cached `ppocr_devanagari` CPU OCR output, so CER and TEDS are unchanged.
+
+| Set | Field F1 before → after | doc no. | date | seller name | seller GSTIN | grand total |
+|---|---|---|---|---|---|---|
+| Stratified 15 (same ids as below, tuned on) | 0.243 → **0.453** | 0.08 → 0.33 | 0.55 → 0.55 | 0.00 → 0.35 | 0.50 → 0.50 | 0.00 → 0.38 |
+| Held-out 15 (disjoint ids) | 0.512 → **0.864** | 0.62 → 0.77 | 0.89 → 0.89 | 0.00 → 0.64 | 0.88 → 0.88 | 0.00 → 1.00 |
+
+The stratified "before" figure (0.243) is a clean re-score of all 15 documents. The 0.261 in section 1 came from the original run, which had one hard failure that was excluded from the mean.
+
+What changed:
+
+- **Totals**: the value is read from the next line when a label line has no amount ("Grand Total / कुल देय राशि:" followed by "₹ 2,17,784.00"). Only money-shaped lines qualify, so table serial numbers do not. Added "Round Of" / USD / `/कुल` variants, and a lone "Amount / राशि" label for receipts.
+- **Seller name**: the top-most name-like line of the letter-head block above the seller GSTIN is used. PIN code, sector/road/plot, phone, label and GST Rule-48 copy-mark lines ("DUPLICATE FOR TRANSPORTER / द्वितीय प्रति") are skipped. Falls back to a "For <Company>" signature line.
+- **Buyer name**: the first name-like OCR span directly below a "Billed To / बिल प्राप्तकर्ता" label, chosen by bounding box so side-by-side Billed To and Shipped To columns don't mix. A line-based fallback covers pages without boxes.
+- **Doc number**: slashed bilingual labels ("Advice/No./सूचना स:") are accepted, and the financial-year number shape `PREFIX/2026-27/0518` is preferred on a labelled line.
+- **Line items**: header-to-column roles are matched most-specific first, so "Taxable Value / कर योग्य मूल्य" no longer maps to unit price through "मूल्य".
+- **Phone**: requires digit boundaries, so it is no longer read from a bank account number.
+- **Metric bug fix**: grand total is compared by value ("144755.00" = "144755"). Under the old string comparison the after-scores would be 0.437 (stratified) and 0.801 (held-out).
+- **Benchmark**: OCR cache (`.cache/ocr/`), `--exclude-results` for disjoint held-out sets, and per-field F1 in the summary and report.
+
+Remaining weak spots:
+
+- Carbon-duplicate `tax_invoice` pages (F1 0.07). GSTINs are misread (`O`/`0`, extra characters) and total labels are garbled.
+- Seller names on carbon copies carry OCR spelling errors, which lowers token F1.
+- Packing lists and credit notes reference another document number; picking the right one is still label-order based.
+- Neither set contains photocopies.
+
+---
+
 ## 1. Overall Engine Comparison
 
 | Engine | Model | Docs | Fail | CER ↓ | WER ↓ | TEDS ↑ | Field F1 ↑ | P50 (ms) |

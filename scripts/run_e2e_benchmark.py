@@ -25,6 +25,7 @@ from indicdocai.config import load_app_config
 from indicdocai.evaluation.metrics import compute_cer, compute_wer
 from indicdocai.evaluation.structure_metrics import (
     compute_extraction_metrics,
+    compute_field_breakdown,
     compute_table_teds_proxy,
 )
 from indicdocai.extraction.extractor import extract_structured_document
@@ -34,7 +35,7 @@ from indicdocai.layout.markdown_table_parser import parse_tables_from_text
 from indicdocai.layout.reading_order import sort_reading_order
 from indicdocai.layout.table_reconstructor import reconstruct_tables
 from indicdocai.ocr.registry import create_ocr_adapter
-from indicdocai.schemas.document import DocumentType, ReviewSeverity
+from indicdocai.schemas.document import DocumentType, OCRPageResult, ReviewSeverity
 from indicdocai.validation.rules import validate_extracted_document
 from indicdocai.vision.quality import assess_quality, preprocess_page
 
@@ -42,6 +43,27 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 LOGGER = logging.getLogger("e2e_benchmark")
 
 _DOC_TYPE_MAP: dict[str, DocumentType] = {t.value: t for t in DocumentType}
+DEFAULT_OCR_CACHE = Path(".cache/ocr")
+
+
+def _ocr_cache_path(cache_dir: Path, engine: str, sample_id: str, preprocess: bool) -> Path:
+    safe_id = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in sample_id)
+    return cache_dir / engine / f"{safe_id}{'' if preprocess else '.raw'}.json"
+
+
+def load_cached_ocr(path: Path) -> OCRPageResult | None:
+    """Return a cached OCR page result, or None when missing/corrupt."""
+    if not path.exists():
+        return None
+    try:
+        return OCRPageResult.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+
+
+def save_cached_ocr(path: Path, result: OCRPageResult) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(result.model_dump_json(), encoding="utf-8")
 
 
 @dataclass(slots=True)
@@ -68,6 +90,7 @@ class E2EEvalRecord:
     failed: bool = False
     error: str | None = None
     cer_snippet: dict[str, str] = field(default_factory=dict)
+    field_f1_by_field: dict[str, float] = field(default_factory=dict)
 
 
 def _load_checkpoint(path: Path) -> list[E2EEvalRecord]:
@@ -137,6 +160,18 @@ def _summarize_e2e_group(records: list[E2EEvalRecord]) -> dict[str, Any]:
     }
 
 
+def _per_field_f1(records: list[E2EEvalRecord]) -> dict[str, dict[str, float]]:
+    """Mean token F1 and support per scored field (successful records only)."""
+    vals: dict[str, list[float]] = defaultdict(list)
+    for rec in records:
+        if not rec.failed:
+            for name, f1 in rec.field_f1_by_field.items():
+                vals[name].append(f1)
+    return {
+        name: {"f1": round(float(np.mean(v)), 4), "n": len(v)} for name, v in sorted(vals.items())
+    }
+
+
 def aggregate_e2e(records: list[E2EEvalRecord]) -> dict[str, Any]:
     """Aggregate E2E metrics by engine and dataset stratification axes."""
     by_engine: dict[str, list[E2EEvalRecord]] = defaultdict(list)
@@ -157,6 +192,7 @@ def aggregate_e2e(records: list[E2EEvalRecord]) -> dict[str, Any]:
         summary["engines"][engine] = {
             "model_version": eng_records[0].model_version if eng_records else engine,
             "overall": _summarize_e2e_group(eng_records),
+            "per_field_f1": _per_field_f1(eng_records),
             "stratified": stratified,
         }
     return summary
@@ -195,6 +231,21 @@ def build_error_analysis_markdown(
             f"{ov['field_em']} | {ov['field_f1']} | {rev_pct} | "
             f"{ov['p50_latency_ms']} | {ov['p95_latency_ms']} | {ov['peak_vram_mb']} |"
         )
+
+    for engine, data in summary.get("engines", {}).items():
+        per_field = data.get("per_field_f1") or {}
+        if per_field:
+            lines.extend(
+                [
+                    "",
+                    f"## Per-Field Token F1 — `{engine}`",
+                    "",
+                    "| Field | Docs with GT | Mean F1 |",
+                    "|---|---:|---:|",
+                ]
+            )
+            for name, st in per_field.items():
+                lines.append(f"| `{name}` | {st['n']} | {st['f1']} |")
 
     for engine, data in summary.get("engines", {}).items():
         lines.extend(["", f"## Stratified Error Breakdown — `{engine}`"])
@@ -237,8 +288,14 @@ def evaluate_rows(
     resume: bool,
     dataset_id: str,
     split: str,
+    ocr_cache_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run E2E evaluation over an in-memory or loaded list/iterable of dataset rows."""
+    """Run E2E evaluation over an in-memory or loaded list/iterable of dataset rows.
+
+    When ``ocr_cache_dir`` is set, OCR page results are read from / written to
+    ``<cache>/<engine>/<sample_id>.json`` so extraction changes can be re-scored
+    without re-running OCR. Cached latency is the latency of the original OCR run.
+    """
     cfg = load_app_config()
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = output_dir / "e2e_results.jsonl"
@@ -260,7 +317,8 @@ def evaluate_rows(
     for engine_key in engines:
         LOGGER.info("Evaluating engine '%s' on %d documents...", engine_key, total_rows)
         adapter = create_ocr_adapter(engine_key, device=device)
-        with adapter:
+        with contextlib.ExitStack() as stack:
+            adapter_entered = False
             for idx, row in enumerate(rows):
                 sample_id = str(row.get("id", f"row-{idx}"))
                 if (engine_key, sample_id) in done_keys:
@@ -288,7 +346,19 @@ def evaluate_rows(
                 doc_hint = _DOC_TYPE_MAP.get(str(row.get("doc_type", "")), DocumentType.UNKNOWN)
 
                 try:
-                    ocr_res = adapter.recognize_page(proc_bgr, page_index=0)
+                    cache_path = (
+                        _ocr_cache_path(ocr_cache_dir, engine_key, sample_id, preprocess)
+                        if ocr_cache_dir is not None
+                        else None
+                    )
+                    ocr_res = load_cached_ocr(cache_path) if cache_path else None
+                    if ocr_res is None:
+                        if not adapter_entered:
+                            stack.enter_context(adapter)
+                            adapter_entered = True
+                        ocr_res = adapter.recognize_page(proc_bgr, page_index=0)
+                        if cache_path is not None:
+                            save_cached_ocr(cache_path, ocr_res)
                     regions = sort_reading_order(
                         detector.detect(proc_bgr, ocr_page=ocr_res, page_index=0)
                     )
@@ -317,6 +387,7 @@ def evaluate_rows(
                     cer = compute_cer(ref_text, ocr_res.full_text)
                     wer = compute_wer(ref_text, ocr_res.full_text)
                     field_scores = compute_extraction_metrics(extracted, gt_labels)
+                    field_breakdown = compute_field_breakdown(extracted, gt_labels)
 
                     teds_score: float | None = None
                     if gt_tables:
@@ -349,6 +420,7 @@ def evaluate_rows(
                         needs_review=needs_review,
                         latency_ms=ocr_res.latency_ms,
                         peak_vram_mb=ocr_res.peak_vram_mb,
+                        field_f1_by_field=field_breakdown,
                     )
                 except Exception as exc:  # noqa: BLE001
                     LOGGER.warning("Engine %s failed on %s: %s", engine_key, sample_id, exc)
@@ -487,6 +559,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=Path("docs/reports/e2e"))
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
+        "--ocr-cache-dir",
+        type=Path,
+        default=DEFAULT_OCR_CACHE,
+        help="Cache OCR page results per engine+sample here (use --no-ocr-cache to disable).",
+    )
+    parser.add_argument("--no-ocr-cache", action="store_true")
+    parser.add_argument(
+        "--exclude-results",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="RESULTS_JSONL",
+        help="Exclude sample ids found in these results files (builds a disjoint held-out set).",
+    )
+    parser.add_argument(
         "--summarize-only",
         type=Path,
         default=None,
@@ -504,10 +591,14 @@ def main() -> None:
         return
     engine_list = [e.strip() for e in args.engines.split(",") if e.strip()]
     ds = load_dataset(args.dataset_id, split=args.split)
+    excluded: set[str] = set()
+    for path in args.exclude_results:
+        excluded.update(r.sample_id for r in _load_checkpoint(path))
     if args.stratified_limit is not None:
-        meta = ds.remove_columns(["image"])
-        indices = select_stratified_indices(list(meta), args.stratified_limit)
-        rows = [ds[i] for i in indices]
+        meta = list(ds.remove_columns(["image"]))
+        pool = [i for i, m in enumerate(meta) if str(m.get("id")) not in excluded]
+        picked = select_stratified_indices([meta[i] for i in pool], args.stratified_limit)
+        rows = [ds[pool[i]] for i in picked]
     else:
         limit = min(len(ds), args.limit) if args.limit is not None else len(ds)
         rows = [ds[i] for i in range(limit)]
@@ -520,6 +611,7 @@ def main() -> None:
         resume=args.resume,
         dataset_id=args.dataset_id,
         split=args.split,
+        ocr_cache_dir=None if args.no_ocr_cache else args.ocr_cache_dir,
     )
 
 

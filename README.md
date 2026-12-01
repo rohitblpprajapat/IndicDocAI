@@ -65,7 +65,7 @@ flowchart LR
 
 ## Worked example
 
-Below is the actual pipeline output for test-split sample `hi-0001`, a clean bilingual tax invoice from the dataset. It was produced by **`ppocr_devanagari` (PP-OCRv5 mobile, Devanagari recogniser) on CPU in 42 s**, the first call including model load. Regenerate it with `python scripts/make_readme_assets.py`. The full `DocumentProcessingResult` is in [`docs/assets/worked_example_output.json`](docs/assets/worked_example_output.json).
+Below is the actual pipeline output for test-split sample `hi-0001`, a clean bilingual tax invoice from the dataset (the same sample used before the extraction fixes). It was produced by **`ppocr_devanagari` (PP-OCRv5 mobile, Devanagari recogniser) on CPU in 39 s**, the first call including model load. Regenerate it with `python scripts/make_readme_assets.py`. The full `DocumentProcessingResult` is in [`docs/assets/worked_example_output.json`](docs/assets/worked_example_output.json).
 
 ![Worked example: input invoice, extracted fields, validation and review decision](docs/assets/worked_example.png)
 
@@ -74,56 +74,52 @@ Below is the actual pipeline output for test-split sample `hi-0001`, a clean bil
   "document_type": "tax_invoice",
   "invoice_number": "2026-27/2010",
   "invoice_date": "2026-08-14",
-  "supplier": { "gstin": "05EPKFC4032C4Z0" },
-  "buyer":    { "gstin": "05RAFFF3201G8ZF" },
-  "field_confidences": { "invoice_number": 0.9244, "invoice_date": 0.9194,
-                         "supplier.gstin": 0.9798, "buyer.gstin": 0.9789,
-                         "tax_breakup.grand_total": 0.0 },
-  "validation_issues": [{ "code": "MISSING_GRAND_TOTAL", "severity": "error" }],
-  "overall_confidence": 0.7172,
-  "needs_review": true
+  "supplier": { "name": "विजय ट्रंसपोर्ट कंपनी", "gstin": "05EPKFC4032C4Z0" },
+  "buyer":    { "name": "महालक्षमी राइस मिल", "gstin": "05RAFFF3201G8ZF" },
+  "tax_breakup": { "subtotal": "184927.05", "cgst": "16428.59", "sgst": "16428.58",
+                   "round_off": "-0.22", "grand_total": "217784.00" },
+  "line_items[0]": { "hsn_sac": "8544", "quantity": "20", "unit_price": "2599.00",
+                     "tax_rate_pct": "18", "taxable_amount": "51980.00" },
+  "validation_issues": [],
+  "overall_confidence": 0.9672,
+  "needs_review": false
 }
 ```
 
-The example is not cherry-picked, and it shows the system's real weaknesses:
+What it shows (not cherry-picked; it is the same sample as the earlier, weaker README run):
 
-- The invoice number, date and both GSTINs are correct.
-- `supplier.name` picked up an address line (`देहरादून - 248015, उत्तराखंड`), and `buyer.name` was not found.
-- The totals block (`Grand Total / कुल देय राशि`) was not extracted, so `MISSING_GRAND_TOTAL` fired and the document was routed to review. That is the intended safe behaviour.
-- In the line items, the `unit_price` column picked up the taxable value (one column shift on a borderless table), and `taxable_amount` is empty.
+- Invoice number, date, both GSTINs, the totals block (taxable value, CGST, SGST, round-off, grand total) and all six line items are correct. No validation rule fires, so the document is auto-approved.
+- The party names are taken from the letter-head heading and from the column under `Billed To / बिल प्राप्तकर्ता`. Both still carry OCR spelling errors: `ट्रंसपोर्ट` for `ट्रांसपोर्ट`, and `महालक्षमी` for `महालक्ष्मी`. The extraction is right but the recognised text is not exact.
+- `line_total` is empty because this invoice has no per-line amount column, only `Taxable Value`.
+- The PNG is drawn with Pillow without libraqm, so some Devanagari vowel signs render out of order (`मलि` for `मिल`). The JSON is correct.
 
 ## Benchmark results
 
-These are end-to-end results on a **stratified 15-document sample** of the dataset's `test` split, **CPU only** (no CUDA available on the benchmark machine), with preprocessing on. Source: [`docs/reports/e2e_stratified_15/e2e_report.md`](docs/reports/e2e_stratified_15/e2e_report.md) and [`docs/error_analysis.md`](docs/error_analysis.md).
+End-to-end results on the dataset's `test` split, **CPU only**, preprocessing on, OCR engine `ppocr_devanagari` (`devanagari_PP-OCRv5_mobile_rec`). The same cached OCR output is scored before and after the extraction changes, so OCR metrics (CER 0.213 / 0.036, TEDS 0.161 / 0.460) are identical and only extraction differs.
 
-| Engine | Recogniser | Docs | Failed | CER ↓ | WER ↓ | TEDS ↑ | Field F1 ↑ | Review rate | P50 latency | P95 latency |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `ppocr_devanagari` | `devanagari_PP-OCRv5_mobile_rec` | 15 | 1 | **0.192** | **0.673** | **0.159** | 0.261 | 100 % | 17.95 s | 24.35 s |
-| `ppocr_en` | `en_PP-OCRv5_mobile_rec` | 15 | 1 | 0.608 | 0.850 | 0.135 | **0.281** | 100 % | 18.24 s | 24.59 s |
+- **Stratified set**: the same 15 documents as the original report (`--stratified-limit 15`). Extraction was tuned while looking at this set.
+- **Held-out set**: 15 *different* documents, chosen by the same stratifier after excluding the stratified ids (`--exclude-results`). It was used for scoring only, with one exception noted below.
 
-Breakdown for `ppocr_devanagari`:
+Field F1 is the mean token F1 over doc number, date, seller name, seller GSTIN and grand total.
 
-| Slice | Docs | CER | Field F1 |
-|---|---:|---:|---:|
-| `clean` copy | 1 | 0.014 | 0.667 |
-| `carbon_duplicate` copy | 14 | 0.205 | 0.230 |
-| `bilingual` text | 8 | 0.128 | 0.414 |
-| `hindi` text | 7 | 0.256 | 0.107 |
-| Latin digits | 12 | 0.165 | — |
-| Devanagari digits | 3 | 0.288 | — |
+| Set | Run | Field EM | Field F1 | doc no. | date | seller name | seller GSTIN | grand total | Review rate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Stratified 15 | before | 0.243 | 0.243 | 0.083 | 0.545 | 0.000 | 0.500 | 0.000 | 100 % |
+| Stratified 15 | **after** | **0.427** | **0.453** | 0.333 | 0.545 | 0.354 | 0.500 | 0.375 | 80 % |
+| Held-out 15 | before | 0.512 | 0.512 | 0.615 | 0.889 | 0.000 | 0.875 | 0.000 | 100 % |
+| Held-out 15 | **after** | **0.826** | **0.864** | 0.769 | 0.889 | 0.635 | 0.875 | 1.000 | 40 % |
 
-What the numbers show:
+Reports: [`e2e_stratified_15_v2`](docs/reports/e2e_stratified_15_v2/e2e_report.md), [`e2e_heldout`](docs/reports/e2e_heldout/e2e_report.md) (baseline in [`e2e_heldout/baseline`](docs/reports/e2e_heldout/baseline/e2e_report.md)), original run in [`e2e_stratified_15`](docs/reports/e2e_stratified_15/e2e_report.md). See [`docs/error_analysis.md`](docs/error_analysis.md).
 
-- The Devanagari recogniser cuts CER by about 68 % compared with the English-only model.
-- Physical degradation (carbon duplicates) is the dominant error driver.
-- Devanagari numerals add about 12 percentage points of CER.
+By slice (after): on the stratified set, `bilingual` 0.673 and `hindi` 0.202; on the held-out set, `bilingual` 0.842 and `hindi` 0.880. `tax_invoice` on the stratified set is still only 0.067, because its carbon-copy GSTINs and totals are unreadable.
 
 Caveats:
 
-- **The sample is small and skewed.** 14 of the 15 documents are `carbon_duplicate`, while the full test split is 100 clean, 15 carbon-duplicate and 15 photocopy (130 total). Treat these as directional numbers, not production accuracy.
-- **Every document was routed to review (100 %).** Extraction of totals and parties is still the weak link, so validation conservatively flags everything.
-- **The VLM engines have no numbers yet.** PaddleOCR-VL and GLM-OCR are implemented and covered by unit tests but were not benchmarked: GLM-OCR took more than 4 minutes per document on CPU. Their numbers are pending a GPU run, and peak VRAM is unreported for the same reason.
-- The one hard failure (`hi-0113`) was a schema-bound error that has since been fixed. The table reports the run as recorded.
+- **Part of the gain is a metric bug fix.** Grand totals used to be compared as strings, so a correct `144755.00` scored 0 against ground truth `144755`. They are now compared by value. Under the old comparison the after-scores would be **0.437** (stratified) and **0.801** (held-out). The fix does not change the before-scores, because the old extractor found no grand totals at all.
+- **The two sets differ in difficulty.** The stratified set is 14/15 `carbon_duplicate`; the held-out set is 14/15 `clean`. Neither contains `photocopy` pages, and the held-out set has no `tax_invoice`. The stratified number is the better guide to degraded scans.
+- **The held-out set was looked at once.** Its first scoring showed a packing-list regression: a new rule preferred the packing-list number over the `Invoice No.` label. I fixed that by restoring label-first priority, which is the original behaviour. Its other numbers were not used for tuning.
+- 15 documents per set is small. Treat these numbers as directional.
+- The earlier run with `ppocr_en` (CER 0.608) and the VLM engines (PaddleOCR-VL, GLM-OCR; not benchmarked, too slow on CPU) are not re-run here.
 
 ## Validation rules
 
@@ -305,6 +301,10 @@ python scripts/run_ocr_benchmark.py --engines ppocr_devanagari,ppocr_en --limit 
 python scripts/run_e2e_benchmark.py --engines ppocr_devanagari,ppocr_en --stratified-limit 15 `
     --device cpu --output-dir docs/reports/e2e_stratified_15
 
+# Disjoint held-out set: same stratifier, excluding ids already in another results file
+python scripts/run_e2e_benchmark.py --engines ppocr_devanagari --stratified-limit 15 --device cpu `
+    --exclude-results docs/reports/e2e_stratified_15_v2/e2e_results.jsonl --output-dir docs/reports/e2e_heldout
+
 # Rebuild the summary and report from an existing results JSONL
 python scripts/run_e2e_benchmark.py --summarize-only docs/reports/e2e_stratified_15/<results>.jsonl
 
@@ -312,7 +312,7 @@ python scripts/run_e2e_benchmark.py --summarize-only docs/reports/e2e_stratified
 python scripts/make_readme_assets.py [--engine mock] [--reuse-output]
 ```
 
-The benchmark runs resume by default (`--no-resume` disables this) and write `e2e_summary.json` and `e2e_report.md`.
+The benchmark runs resume by default (`--no-resume` disables this) and write `e2e_summary.json` and `e2e_report.md`, including per-field F1. OCR page results are cached per engine and sample in `.cache/ocr/`, which is gitignored (`--no-ocr-cache` disables this). Re-scoring an extraction change therefore takes seconds instead of re-running OCR. Cached runs report the latency of the original OCR call.
 
 ## Known limitations and roadmap
 
