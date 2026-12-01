@@ -50,14 +50,8 @@ class PaddleOCRVLAdapter(OCRAdapter):
     def warmup(self) -> None:
         if self._pipeline is not None:
             return
-        os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
-        try:
-            from paddleocr import PaddleOCRVL
-        except ImportError as exc:
-            raise RuntimeError(
-                "PaddleOCRVL requires `paddleocr` with VL support installed."
-            ) from exc
-
+        # Check the VRAM budget before importing paddle so a misconfigured
+        # deployment fails fast and clearly, even without paddleocr installed.
         if self.device.startswith("cuda"):
             check_vram_budget(
                 self.engine_name,
@@ -66,6 +60,13 @@ class PaddleOCRVLAdapter(OCRAdapter):
                 self.max_vram_mb,
                 self.allow_vram_overcommit,
             )
+        os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+        try:
+            from paddleocr import PaddleOCRVL
+        except ImportError as exc:
+            raise RuntimeError(
+                "PaddleOCRVL requires `paddleocr` with VL support installed."
+            ) from exc
         kwargs: dict[str, Any] = {}
         if self.device == "cpu":
             kwargs["device"] = "cpu"
