@@ -11,6 +11,7 @@ from indicdocai.ocr.glm_ocr_adapter import GLMOCRAdapter
 from indicdocai.ocr.mock_adapter import MockOCRAdapter
 from indicdocai.ocr.paddleocr_vl_adapter import PaddleOCRVLAdapter
 from indicdocai.ocr.ppocr_adapter import PPOCRAdapter
+from indicdocai.ocr.qwen_vl_adapter import QwenVLAdapter
 from indicdocai.ocr.vlm_common import DEFAULT_MAX_NEW_TOKENS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -91,6 +92,17 @@ def create_ocr_adapter(
             engine_name=engine_key,
             model_id=str(spec.get("model_id", "zai-org/GLM-OCR")),
             supported_scripts=scripts or ("en", "multilingual"),
+            **vlm_kwargs,
+        )
+    if adapter_kind == "qwen_vl":
+        max_pixels = spec.get("max_pixels")
+        return QwenVLAdapter(
+            engine_name=engine_key,
+            model_id=str(spec.get("model_id", "Qwen/Qwen3-VL-2B-Instruct")),
+            supported_scripts=scripts or ("hi", "en", "multilingual"),
+            prompt=str(spec.get("prompt", "full_page")),
+            quantization=spec.get("quantization"),
+            max_pixels=int(max_pixels) if max_pixels else None,
             **vlm_kwargs,
         )
 

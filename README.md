@@ -9,7 +9,9 @@
 
 ![IndicDocAI pipeline overview](docs/assets/pipeline_overview.png)
 
-> This is a proof of concept. Benchmarks so far ran on CPU with a 15-document sample; see [Benchmark results](#benchmark-results) for the caveats.
+![Benchmark results: field F1 before/after and OCR engine comparison](docs/assets/benchmark_overview.png)
+
+> This is a proof of concept. Evaluation sets are small (7 to 15 documents each), so treat the numbers as directional; see [Benchmark results](#benchmark-results) for the caveats.
 
 ## Contents
 
@@ -24,12 +26,13 @@
 - [API reference](#api-reference)
 - [Configuration](#configuration)
 - [Benchmarking scripts](#benchmarking-scripts)
-- [Known limitations and roadmap](#known-limitations-and-roadmap)
+- [Known limitations](#known-limitations)
+- [Future scope](#future-scope)
 - [Dataset and license credits](#dataset-and-license-credits)
 
 ## Features
 
-- **Pluggable OCR adapters** behind one interface (`ocr/registry.py`): PP-OCRv5 Devanagari, PP-OCRv5 English, PaddleOCR-VL-0.9B, GLM-OCR-0.9B, and a deterministic `mock` engine for tests. The VLM adapters check a VRAM budget and load one at a time, sized for a 4 GB GPU.
+- **Pluggable OCR adapters** behind one interface (`ocr/registry.py`): PP-OCRv5 Devanagari (default), PP-OCRv5 English, Qwen3-VL (2B/4B, optional 4-bit), PaddleOCR-VL, GLM-OCR-0.9B, and a deterministic `mock` engine for tests. The VLM adapters check a VRAM budget and load one at a time, sized for a 4 GB GPU.
 - **Image quality gate**: blur (Laplacian variance), skew, glare and crop-margin scores, plus OpenCV deskew, border crop, CLAHE and 4-point perspective correction.
 - **Layout and tables**: heuristic region detection, reading-order sorting, grid-based table reconstruction from OCR word boxes, and a markdown/HTML table parser for VLM output.
 - **Structured extraction** into a Pydantic `ExtractedDocument`: invoice number and date, supplier and buyer (name, GSTIN), line items (HSN/SAC, qty, unit price, GST %, amounts) and tax breakup (subtotal, CGST/SGST/IGST, cess, round-off, grand total). INR amounts, GSTINs and dates are normalised, Devanagari digits included. Each field gets a confidence.
@@ -86,12 +89,12 @@ Below is the actual pipeline output for test-split sample `hi-0001`, a clean bil
 }
 ```
 
-What it shows (not cherry-picked; it is the same sample as the earlier, weaker README run):
+What it shows (not cherry-picked: it is the first test-split sample, and the same one shown before any of the extraction work):
 
 - Invoice number, date, both GSTINs, the totals block (taxable value, CGST, SGST, round-off, grand total) and all six line items are correct. No validation rule fires, so the document is auto-approved.
 - The party names are taken from the letter-head heading and from the column under `Billed To / बिल प्राप्तकर्ता`. Both still carry OCR spelling errors: `ट्रंसपोर्ट` for `ट्रांसपोर्ट`, and `महालक्षमी` for `महालक्ष्मी`. The extraction is right but the recognised text is not exact.
 - `line_total` is empty because this invoice has no per-line amount column, only `Taxable Value`.
-- The PNG is drawn with Pillow without libraqm, so some Devanagari vowel signs render out of order (`मलि` for `मिल`). The JSON is correct.
+- The figure is rendered as HTML in headless Chrome so Devanagari is shaped correctly; every value comes from the JSON.
 
 ## Benchmark results
 
@@ -119,7 +122,7 @@ Caveats:
 - **The two sets differ in difficulty.** The stratified set is 14/15 `carbon_duplicate`; the held-out set is 14/15 `clean`. Neither contains `photocopy` pages, and the held-out set has no `tax_invoice`. The stratified number is the better guide to degraded scans.
 - **The held-out set was looked at once.** Its first scoring showed a packing-list regression: a new rule preferred the packing-list number over the `Invoice No.` label. I fixed that by restoring label-first priority, which is the original behaviour. Its other numbers were not used for tuning.
 - 15 documents per set is small. Treat these numbers as directional.
-- The earlier run with `ppocr_en` (CER 0.608) and the VLM engines (PaddleOCR-VL, GLM-OCR; not benchmarked, too slow on CPU) are not re-run here.
+- The earlier run with `ppocr_en` (CER 0.608) is not re-run here. Vision-language OCR engines are compared in [OCR engine comparison](#ocr-engine-comparison).
 
 
 ### Carbon copies (2026-12-01)
@@ -153,6 +156,24 @@ Notes:
 - With 8 and 7 documents, one field on one document moves a per-field mean by 0.1 to 0.25. Treat these as directional.
 
 Reports: [`e2e_carbon_tuning`](docs/reports/e2e_carbon_tuning/e2e_report.md) (baseline in `baseline/`), [`e2e_carbon_heldout`](docs/reports/e2e_carbon_heldout/e2e_report.md) (baseline in `baseline/`), [`e2e_heldout_v2`](docs/reports/e2e_heldout_v2/e2e_report.md). Reproduce with `--ids` (e.g. `--ids hi-0101,hi-0103,...`).
+
+### OCR engine comparison
+
+Can a vision-language model (VLM) replace the PP-OCRv5 recogniser? The open model with the best published Devanagari results is Qwen3-VL ([Devanagari OCR stress test, 2026](https://arxiv.org/html/2606.29213)), so `ocr/qwen_vl_adapter.py` adds it behind the same adapter interface. It has full-page or field-only prompts, optional 4-bit loading, and token-probability confidence. It was scored on the same clean held-out documents with the same extraction and validation code:
+
+| Engine | Hardware | CER | Field F1 | Grand total | Review rate | P50 s/page |
+|---|---|---:|---:|---:|---:|---:|
+| **PP-OCRv5 Devanagari** (default) | CPU | **0.031** | **0.898** | **1.00** | 40 % | **18** |
+| Qwen3-VL-2B-Instruct, 4-bit NF4 | GTX 1650, 4 GB (2.5 GB peak) | 0.478 | 0.776 | 0.71 | 40 % | 154 |
+
+Findings:
+
+- **The small VLM loses on every metric and is about 8x slower.** It confuses characters inside GSTINs (`23USMCD3267I2ZX` read as `23USMD326712ZX`) and Hindi vowel signs (`राइस` read as `राउस`).
+- **The CER penalises it more than the fields do.** It returns markdown tables even when told not to, and on `hi-0025` it got stuck repeating itself (CER 3.7). Its median per-document CER is about 0.24, and field F1 (0.78) is a fairer view of its quality.
+- **Carbon copies were only partly measured.** On the carbon held-out set, 3 of 7 documents failed for local reasons: out of GPU memory, and Windows running out of page-file space. The 4 that ran scored field F1 0.93, but at about 5 minutes per page. That is not enough to rank it; see [`e2e_vlm_qwen3_vl_2b_carbon_heldout`](docs/reports/e2e_vlm_qwen3_vl_2b_carbon_heldout/e2e_report.md).
+- **Not run yet:** Qwen3-VL-4B/8B and PaddleOCR-VL-1.6 need more than a 4 GB GPU at usable speed. See [Future scope](#future-scope).
+
+Reports: [`e2e_vlm_qwen3_vl_2b_clean_heldout`](docs/reports/e2e_vlm_qwen3_vl_2b_clean_heldout/e2e_report.md). The engine is configured in `configs/ocr_engines.yaml` (`qwen3_vl_2b`, `qwen3_vl_4b`) and needs `torch` with CUDA, `transformers>=4.57` and, for 4-bit, `bitsandbytes`.
 
 ## Validation rules
 
@@ -348,15 +369,27 @@ python scripts/make_readme_assets.py [--engine mock] [--reuse-output]
 
 The benchmark runs resume by default (`--no-resume` disables this) and write `e2e_summary.json` and `e2e_report.md`, including per-field F1. OCR page results are cached per engine and sample in `.cache/ocr/`, which is gitignored (`--no-ocr-cache` disables this). Re-scoring an extraction change therefore takes seconds instead of re-running OCR. Cached runs report the latency of the original OCR call.
 
-## Known limitations and roadmap
+## Known limitations
 
-- **No VLM benchmark numbers yet.** PaddleOCR-VL and GLM-OCR need a CUDA run on the target 4 GB GPU.
-- **Borderless tables:** grid reconstruction depends on word geometry, and column shifts are common (see the worked example). Table TEDS is low (0.16).
-- **Layout regions are not yet used in extraction.** `extract_structured_document` accepts them but ignores them today. Region-scoped extraction is the next lever for party names and the totals block.
-- **Totals and party extraction** is the main reason the review rate is 100 %.
+- **Small evaluation sets.** 7 to 15 documents per set; one field on one document moves a mean by up to 0.25. There are no `photocopy` pages in any scored set yet.
+- **Weak table structure.** Grid reconstruction relies on word geometry. TEDS is 0.46 on clean pages and 0.28 to 0.57 on carbon copies, and borderless tables are not handled.
+- **Layout regions are not used in extraction.** `extract_structured_document` accepts them but extracts from text and tables only.
+- **Carbon copies still fail on some fields.** `hi-0106` keeps CER 0.28 and loses its GSTIN and seller name, and `hi-0110` lost three fields after ghost removal.
 - **The confidence is heuristic,** not calibrated against labelled outcomes.
+- **CPU latency** is 18 s per clean page and 33 to 40 s per carbon page.
 - **This is a POC with no authentication or authorisation** on the API and UI. Do not expose it publicly.
-- Roadmap: GPU benchmark of the VLM engines, a larger stratified evaluation (including clean and photocopy documents), region-aware extraction, confidence calibration, and auth.
+
+## Future scope
+
+Ordered by expected impact per unit of effort:
+
+1. **A larger VLM on a bigger GPU.** Run Qwen3-VL-8B (fp16, about 17 GB) and PaddleOCR-VL-1.6 on the same held-out sets. The adapter and benchmark harness are ready, so this is a config change plus GPU time.
+2. **A hybrid engine.** Keep PP-OCRv5 for the full page. Call a VLM with the field-only prompt (`prompt: fields`) only for fields that fail validation (bad GSTIN checksum, arithmetic mismatch) or have low confidence. This keeps the CPU speed on most documents and sends only the hard ones to the slow model.
+3. **Post-OCR correction for Devanagari.** A small character-level model (for example ByT5) trained on synthetic OCR errors. The same 2026 study pairs its benchmark with a ByT5 post-corrector of this kind.
+4. **Region-aware extraction.** Use the layout regions (letter-head, party blocks, totals block) to scope each field. This targets seller name, the weakest field.
+5. **Table recognition.** Use a learned table-structure model (for example PP-StructureV3 or SLANet) in place of the geometric grid, for borderless and carbon tables.
+6. **A bigger, stratified benchmark.** At least 100 documents with `photocopy` pages and real scans, plus confidence calibration so `overall_confidence` thresholds mean what they say.
+7. **Production hardening.** Authentication, per-tenant storage, rate limits and a GPU worker image. All are out of scope for this POC.
 
 ## Dataset and license credits
 

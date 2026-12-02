@@ -1,0 +1,256 @@
+{
+  "metadata": {
+    "dataset_id": "hyperbots-inc/synthetic-hindi-business-documents",
+    "split": "test",
+    "preprocessed": true,
+    "device": "cuda",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "summary": {
+    "engines": {
+      "qwen3_vl_2b": {
+        "model_version": "Qwen/Qwen3-VL-2B-Instruct",
+        "overall": {
+          "count": 7,
+          "failed_count": 3,
+          "failure_rate": 0.4286,
+          "mean_cer": 0.2433,
+          "mean_wer": 0.4408,
+          "mean_teds": 0.0,
+          "field_em": 0.9,
+          "field_f1": 0.9333,
+          "validation_error_rate": 0.25,
+          "needs_review_rate": 0.5,
+          "p50_latency_ms": 318220.59,
+          "p95_latency_ms": 346671.67,
+          "pages_per_min": 0.19,
+          "peak_vram_mb": 2482.74
+        },
+        "per_field_f1": {
+          "date": {
+            "f1": 1.0,
+            "n": 3
+          },
+          "doc_number": {
+            "f1": 0.6667,
+            "n": 3
+          },
+          "grand_total": {
+            "f1": 1.0,
+            "n": 2
+          },
+          "seller_gstin": {
+            "f1": 1.0,
+            "n": 1
+          },
+          "seller_name": {
+            "f1": 0.6667,
+            "n": 1
+          }
+        },
+        "stratified": {
+          "doc_type": {
+            "commercial_invoice": {
+              "count": 1,
+              "failed_count": 0,
+              "failure_rate": 0.0,
+              "mean_cer": 0.2932,
+              "mean_wer": 0.3867,
+              "mean_teds": 0.0,
+              "field_em": 1.0,
+              "field_f1": 1.0,
+              "validation_error_rate": 0.0,
+              "needs_review_rate": 0.0,
+              "p50_latency_ms": 324109.84,
+              "p95_latency_ms": 324109.84,
+              "pages_per_min": 0.19,
+              "peak_vram_mb": 2482.74
+            },
+            "credit_note": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "packing_list": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "payment_advice": {
+              "count": 1,
+              "failed_count": 0,
+              "failure_rate": 0.0,
+              "mean_cer": 0.1759,
+              "mean_wer": 0.2527,
+              "mean_teds": 0.0,
+              "field_em": 1.0,
+              "field_f1": 1.0,
+              "validation_error_rate": 0.0,
+              "needs_review_rate": 0.0,
+              "p50_latency_ms": 295500.57,
+              "p95_latency_ms": 295500.57,
+              "pages_per_min": 0.2,
+              "peak_vram_mb": 2482.74
+            },
+            "receipt": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "tax_invoice": {
+              "count": 1,
+              "failed_count": 0,
+              "failure_rate": 0.0,
+              "mean_cer": 0.2626,
+              "mean_wer": 0.5329,
+              "mean_teds": 0.0,
+              "field_em": 0.6,
+              "field_f1": 0.7333,
+              "validation_error_rate": 0.0,
+              "needs_review_rate": 1.0,
+              "p50_latency_ms": 350653.17,
+              "p95_latency_ms": 350653.17,
+              "pages_per_min": 0.17,
+              "peak_vram_mb": 2482.74
+            },
+            "utility_bill": {
+              "count": 1,
+              "failed_count": 0,
+              "failure_rate": 0.0,
+              "mean_cer": 0.2415,
+              "mean_wer": 0.5909,
+              "mean_teds": 0.0,
+              "field_em": 1.0,
+              "field_f1": 1.0,
+              "validation_error_rate": 1.0,
+              "needs_review_rate": 1.0,
+              "p50_latency_ms": 312331.35,
+              "p95_latency_ms": 312331.35,
+              "pages_per_min": 0.19,
+              "peak_vram_mb": 2482.74
+            }
+          },
+          "copy_condition": {
+            "carbon_duplicate": {
+              "count": 7,
+              "failed_count": 3,
+              "failure_rate": 0.4286,
+              "mean_cer": 0.2433,
+              "mean_wer": 0.4408,
+              "mean_teds": 0.0,
+              "field_em": 0.9,
+              "field_f1": 0.9333,
+              "validation_error_rate": 0.25,
+              "needs_review_rate": 0.5,
+              "p50_latency_ms": 318220.59,
+              "p95_latency_ms": 346671.67,
+              "pages_per_min": 0.19,
+              "peak_vram_mb": 2482.74
+            }
+          },
+          "text_style": {
+            "bilingual": {
+              "count": 3,
+              "failed_count": 1,
+              "failure_rate": 0.3333,
+              "mean_cer": 0.2345,
+              "mean_wer": 0.3197,
+              "mean_teds": 0.0,
+              "field_em": 1.0,
+              "field_f1": 1.0,
+              "validation_error_rate": 0.0,
+              "needs_review_rate": 0.0,
+              "p50_latency_ms": 309805.21,
+              "p95_latency_ms": 322679.38,
+              "pages_per_min": 0.19,
+              "peak_vram_mb": 2482.74
+            },
+            "hindi": {
+              "count": 4,
+              "failed_count": 2,
+              "failure_rate": 0.5,
+              "mean_cer": 0.252,
+              "mean_wer": 0.5619,
+              "mean_teds": 0.0,
+              "field_em": 0.8,
+              "field_f1": 0.8666,
+              "validation_error_rate": 0.5,
+              "needs_review_rate": 1.0,
+              "p50_latency_ms": 331492.26,
+              "p95_latency_ms": 348737.08,
+              "pages_per_min": 0.18,
+              "peak_vram_mb": 2482.74
+            }
+          },
+          "digits": {
+            "devanagari": {
+              "count": 1,
+              "failed_count": 1,
+              "failure_rate": 1.0,
+              "mean_cer": null,
+              "mean_wer": null,
+              "mean_teds": null,
+              "field_em": null,
+              "field_f1": null,
+              "validation_error_rate": null,
+              "needs_review_rate": null,
+              "p50_latency_ms": null,
+              "p95_latency_ms": null,
+              "pages_per_min": 0.0,
+              "peak_vram_mb": null
+            },
+            "latin": {
+              "count": 6,
+              "failed_count": 2,
+              "failure_rate": 0.3333,
+              "mean_cer": 0.2433,
+              "mean_wer": 0.4408,
+              "mean_teds": 0.0,
+              "field_em": 0.9,
+              "field_f1": 0.9333,
+              "validation_error_rate": 0.25,
+              "needs_review_rate": 0.5,
+              "p50_latency_ms": 318220.59,
+              "p95_latency_ms": 346671.67,
+              "pages_per_min": 0.19,
+              "peak_vram_mb": 2482.74
+            }
+          }
+        }
+      }
+    }
+  }
+}

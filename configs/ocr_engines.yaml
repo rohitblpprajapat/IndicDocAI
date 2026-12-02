@@ -34,3 +34,27 @@ engines:
     precision: "fp16"
     estimated_vram_mb: 1500
     max_new_tokens: 4096
+
+  qwen3_vl_2b:
+    adapter: qwen_vl
+    description: "Qwen3-VL-2B-Instruct, full-page plain-text transcription prompt"
+    model_id: "Qwen/Qwen3-VL-2B-Instruct"
+    scripts: ["hi", "en", "multilingual"]
+    precision: "fp16"
+    quantization: "4bit"
+    max_pixels: 2200000
+    prompt: "full_page"
+    estimated_vram_mb: 2600
+    max_new_tokens: 3072
+
+  qwen3_vl_4b:
+    adapter: qwen_vl
+    description: "Qwen3-VL-4B-Instruct (bitsandbytes 4-bit), full-page plain-text transcription"
+    model_id: "Qwen/Qwen3-VL-4B-Instruct"
+    scripts: ["hi", "en", "multilingual"]
+    precision: "fp16"
+    quantization: "4bit"
+    max_pixels: 2200000
+    prompt: "full_page"
+    estimated_vram_mb: 3600
+    max_new_tokens: 3072
